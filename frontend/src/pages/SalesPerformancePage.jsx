@@ -112,7 +112,7 @@ export default function SalesPerformancePage() {
       const score = (score_ach != null && s.score_active != null && s.score_aov != null)
         ? Math.round((0.5 * score_ach + 0.3 * s.score_active + 0.2 * s.score_aov) * 10) / 10 : s.score
       const grade = score == null ? s.grade : (score >= 80 ? 'A' : score >= 65 ? 'B' : score >= 50 ? 'C' : 'D')
-      return { ...s, target, pct, gap: Math.round(target - s.revenue), score_ach, score, grade }
+      return { ...s, target, pct, gap: Math.round(target - (p.revenue ?? s.revenue)), score_ach, score, grade }
     })
   }, [user, data, pa])
   // Stacked bar, di-scope per peran:
@@ -125,17 +125,17 @@ export default function SalesPerformancePage() {
       return (pa?.pos || [])
         .filter(p => (p.months || []).some(m => _norm(m.holder) === me))
         .map(p => {
-          let cur = 0, prev = 0
-          ;(p.months || []).forEach(m => { if (_norm(m.holder) === me) cur += m.revenue; else prev += m.revenue })
+          let cur = 0, prev = 0, none = 0
+          ;(p.months || []).forEach(m => { if (!m.holder) none += m.revenue; else if (_norm(m.holder) === me) cur += m.revenue; else prev += m.revenue })
           const revenue = cur + prev, target = p.total_target
           return { team: p.kode_c + (p.salesperson_now && _norm(p.salesperson_now) !== me ? ` · now: ${p.salesperson_now}` : ''),
-                   revenue, target, pct: target ? Math.round(revenue / target * 1000) / 10 : null, rev_cur: cur, rev_prev: prev }
+                   revenue, target, pct: target ? Math.round(revenue / target * 1000) / 10 : null, rev_cur: cur, rev_prev: prev, rev_none: none }
         })
         .sort((a, b) => b.revenue - a.revenue)
     }
     return (pa?.spvs || [])
       .filter(x => spvAllowed(user, x.spv))
-      .map(x => ({ team: x.spv, revenue: x.revenue, target: x.target, pct: x.pct, rev_cur: x.rev_cur, rev_prev: x.rev_prev }))
+      .map(x => ({ team: x.spv, revenue: x.revenue, target: x.target, pct: x.pct, rev_cur: x.rev_cur, rev_prev: x.rev_prev, rev_none: x.rev_none || 0 }))
       .sort((a, b) => b.revenue - a.revenue)
   }, [pa, user, isSelfScope])
   const chanList = useMemo(() => [...new Set(all.map(s => s.org_channel).filter(Boolean))].sort(), [all])
@@ -251,7 +251,7 @@ export default function SalesPerformancePage() {
       {/* Baris 2 — Target vs Actual per SPV (stacked: pemegang sebelumnya vs sekarang) */}
       <Card style={{ padding:16 }}>
         <div style={{ fontSize:13, fontWeight:600, marginBottom:4 }}>{isSelfScope ? 'Target vs Actual — Pos Saya' : 'Target vs Actual per SPV'}</div>
-        <div style={{ fontSize:10.5, color:'#aaa', marginBottom:10 }}>{isSelfScope ? 'Per Kode C yang Anda pegang: kontribusi pemegang sebelumnya + Anda · garis = target pos.' : 'Batang = revenue aktual (pemegang sebelumnya + sekarang) · garis = target pos · mengikuti filter.'}</div>
+        <div style={{ fontSize:10.5, color:'#aaa', marginBottom:10 }}>{isSelfScope ? 'Per Kode C yang Anda pegang: kontribusi pemegang sebelumnya + Anda · garis = target pos.' : 'Revenue K25 (pemegang sebelumnya + sekarang) vs target pos K25 setahun · garis = target.'}</div>
         {loading ? <Skeleton height={180}/> : (()=>{
           const bars = spvStack.length ? spvStack : teamsScoped.map(t=>({ ...t, rev_cur:t.revenue, rev_prev:0 }))
           if (!bars.length) return <div style={{ color:'#999', fontSize:12, padding:'20px 0', textAlign:'center' }}>Tidak ada data untuk filter ini.</div>
@@ -260,12 +260,13 @@ export default function SalesPerformancePage() {
           <div style={{ display:'flex', flexWrap:'wrap', gap:'4px 16px', marginBottom:10, fontSize:11, color:'#666' }}>
             <span style={{ display:'flex', alignItems:'center', gap:5 }}><span style={{ width:11, height:11, borderRadius:2, background:'#e3a6b1' }}/>Pemegang sebelumnya</span>
             <span style={{ display:'flex', alignItems:'center', gap:5 }}><span style={{ width:11, height:11, borderRadius:2, background:'#d31137' }}/>{isSelfScope ? 'Kontribusi Anda' : 'Pemegang sekarang'}</span>
+            <span style={{ display:'flex', alignItems:'center', gap:5 }}><span style={{ width:11, height:11, borderRadius:2, background:'#bdb7b4' }}/>Belum ada pemegang (tidak dihitung)</span>
             <span style={{ display:'flex', alignItems:'center', gap:5 }}><span style={{ width:2, height:12, background:'#1a1a1a' }}/>Target</span>
           </div>
           <div style={{ display:'flex', flexDirection:'column', gap:12 }}>
             {bars.map((t,i)=>{
-              const denom = Math.max(t.target||0, t.revenue||0, 1)
-              const prevW = (t.rev_prev||0)/denom*100, curW = (t.rev_cur||0)/denom*100
+              const denom = Math.max(t.target||0, (t.revenue||0) + (t.rev_none||0), 1)
+              const prevW = (t.rev_prev||0)/denom*100, curW = (t.rev_cur||0)/denom*100, noneW = (t.rev_none||0)/denom*100
               const tgtPos = Math.min(100, (t.target||0)/denom*100)
               return (
                 <div key={i}>
@@ -276,6 +277,7 @@ export default function SalesPerformancePage() {
                   <div style={{ position:'relative', height:16, background:'#f0f0f0', borderRadius:4, overflow:'hidden' }}>
                     <div title={`Pemegang sebelumnya: ${formatRupiah(t.rev_prev||0)}`} style={{ position:'absolute', left:0, height:16, width:`${prevW}%`, background:'#e3a6b1' }}/>
                     <div title={`Pemegang sekarang: ${formatRupiah(t.rev_cur||0)}`} style={{ position:'absolute', left:`${prevW}%`, height:16, width:`${curW}%`, background:'#d31137' }}/>
+                    {noneW>0 && <div title={`Belum ada pemegang (tidak dihitung ke pencapaian): ${formatRupiah(t.rev_none||0)}`} style={{ position:'absolute', left:`${prevW+curW}%`, height:16, width:`${noneW}%`, background:'#bdb7b4' }}/>}
                   </div>
                   <div style={{ position:'relative', height:0 }}>
                     <div style={{ position:'absolute', left:`${tgtPos}%`, top:-18, width:2, height:20, background:'#1a1a1a' }}/>

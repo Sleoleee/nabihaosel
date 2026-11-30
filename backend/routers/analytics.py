@@ -1074,7 +1074,8 @@ def pos_achievement(year: Optional[int] = Query(None), channels: Optional[str] =
     if not year:
         yl = _fetch_all_rows("target_c", "tahun")
         year = max([int(r["tahun"]) for r in yl], default=2026)
-    chs = set(_csv(channels))
+    # Target per Kode C berasal dari file K25 -> pencapaian selalu dibanding revenue K25.
+    chs = {"K25"}
 
     c2 = {}
     for r in _fetch_paged("map_customer_c", "customer_code,kode_c,valid_to"):
@@ -1135,7 +1136,7 @@ def pos_achievement(year: Optional[int] = Query(None), channels: Optional[str] =
     pos = []
     person = defaultdict(lambda: {"rev": 0.0, "tgt": 0.0, "pos": set()})
     spv = defaultdict(lambda: {"rev": 0.0, "tgt": 0.0, "pos": set()})
-    spv2 = defaultdict(lambda: {"cur": 0.0, "prev": 0.0, "tgt": 0.0})   # stacked: pemegang sekarang vs sebelumnya
+    spv2 = defaultdict(lambda: {"cur": 0.0, "prev": 0.0, "none": 0.0})  # stacked: sekarang / sebelumnya / tanpa pemegang
     person_a = defaultdict(float)                                       # Opsi A: target = sisa gap saat serah-terima
     for kc in sorted(set(rev) | set(tgt)):
         if is_ns(kc):
@@ -1143,43 +1144,45 @@ def pos_achievement(year: Optional[int] = Query(None), channels: Optional[str] =
         hb = {m: holder(kc, m) for m in range(1, 13)}
         changes = [{"bulan": m, "dari": hb[m - 1], "ke": hb[m]}
                    for m in range(2, 13) if hb[m] and hb[m - 1] and hb[m] != hb[m - 1]]
-        months = []; tr = tt = 0.0
+        # Satu basis utk label & bar: SPV yang memegang pos DI BULAN ITU (fallback SPV saat ini).
+        # Bulan tanpa pemegang SP -> 'none' (tidak dihitung ke pencapaian).
+        cur_sp = holder_now(kc); full_t = sum(tgt[kc].values())
+        months = []; tr = tt = tn = 0.0
         for m in range(1, 13):
             rv = rev[kc].get(m, 0.0); tg = tgt[kc].get(m, 0.0)
             if rv == 0 and tg == 0:
                 continue
+            h = hb[m]
             months.append({"bulan": m, "revenue": round(rv), "target": round(tg),
-                           "pct": round(rv / tg * 100, 1) if tg else None, "holder": hb[m]})
-            tr += rv; tt += tg
-            if hb[m]:
-                person[hb[m]]["rev"] += rv; person[hb[m]]["tgt"] += tg; person[hb[m]]["pos"].add(kc)
-            sh = spv_holder(kc, m)
+                           "pct": round(rv / tg * 100, 1) if tg else None, "holder": h})
+            tt += tg
+            sh = spv_holder(kc, m) or spv_now(kc)
             if sh:
-                spv[sh]["rev"] += rv; spv[sh]["tgt"] += tg; spv[sh]["pos"].add(kc)
+                spv[sh]["tgt"] += tg; spv[sh]["pos"].add(kc)
+            if not h:
+                tn += rv
+                if sh:
+                    spv2[sh]["none"] += rv
+                continue
+            tr += rv
+            person[h]["rev"] += rv; person[h]["tgt"] += tg; person[h]["pos"].add(kc)
+            if sh:
+                spv[sh]["rev"] += rv
+                spv2[sh]["cur" if h == cur_sp else "prev"] += rv
         spv_changes = [{"bulan": m, "dari": spv_holder(kc, m - 1), "ke": spv_holder(kc, m)}
                        for m in range(2, 13) if spv_holder(kc, m) and spv_holder(kc, m - 1) and spv_holder(kc, m) != spv_holder(kc, m - 1)]
-        # --- stacked per SPV: kontribusi pemegang SEKARANG vs pemegang SEBELUMNYA ---
-        cur_sp = holder_now(kc); sb = spv_now(kc); full_t = sum(tgt[kc].values())
-        if sb:
-            for m in range(1, 13):
-                rv = rev[kc].get(m, 0.0)
-                if rv == 0 and tgt[kc].get(m, 0.0) == 0:
-                    continue
-                if hb[m] == cur_sp:
-                    spv2[sb]["cur"] += rv
-                else:
-                    spv2[sb]["prev"] += rv
-            spv2[sb]["tgt"] += full_t
-        # --- Opsi A: target tiap pemegang = target pos penuh - realisasi sebelum dia mulai ---
+        # --- Opsi A: target tiap pemegang = target pos penuh - realisasi PEMEGANG sebelum dia ---
+        # (revenue di bulan tanpa pemegang tidak mengurangi sisa gap)
         cum = 0.0; prev_h = None
         for m in range(1, 13):
             h = hb[m]; rv = rev[kc].get(m, 0.0)
             if h and h != prev_h:
                 person_a[h] += max(full_t - cum, 0.0)
                 prev_h = h
-            cum += rv
+            if h:
+                cum += rv
         pos.append({"kode_c": kc, "salesperson_now": holder_now(kc), "spv_now": spv_now(kc),
-                    "total_revenue": round(tr), "total_target": round(tt),
+                    "total_revenue": round(tr), "total_target": round(tt), "revenue_unassigned": round(tn),
                     "pct": round(tr / tt * 100, 1) if tt else None,
                     "months": months, "changes": changes, "spv_changes": spv_changes})
     pos.sort(key=lambda x: -x["total_revenue"])
@@ -1195,6 +1198,7 @@ def pos_achievement(year: Optional[int] = Query(None), channels: Optional[str] =
              # stacked: kontribusi pemegang sekarang vs sebelumnya
              "rev_cur": round(spv2.get(k, {}).get("cur", 0.0)),
              "rev_prev": round(spv2.get(k, {}).get("prev", 0.0)),
+             "rev_none": round(spv2.get(k, {}).get("none", 0.0)),
              "pos": sorted(v["pos"])} for k, v in spv.items()]
     spvs.sort(key=lambda x: -x["revenue"])
     return {"year": year, "pos": pos, "persons": persons, "spvs": spvs}
