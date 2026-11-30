@@ -540,6 +540,7 @@ def customer_cohort():
 def customer_list(segment: Optional[str] = Query(None), tier: Optional[str] = Query(None),
                   status: Optional[str] = Query(None), channel: Optional[str] = Query(None),
                   search: Optional[str] = Query(None), holders: Optional[str] = Query(None),
+                  ritme: Optional[str] = Query(None), kondisi: Optional[str] = Query(None),
                   page: int = Query(1), limit: int = Query(25)):
     dc = _fetch_all_rows("dim_customer",
         "customer_code,customer_name,tier,segmen_rfm,status,total_revenue,avg_spending_per_month_active,"
@@ -562,6 +563,8 @@ def customer_list(segment: Optional[str] = Query(None), tier: Optional[str] = Qu
         return s
     def keep(c):
         if hset is not None and not (ever_held(c) & hset): return False
+        if ritme and _ritme(c.get("interval_normal_hari")) != ritme: return False
+        if kondisi and _kondisi_ritme(c) != kondisi: return False
         if tier and tier!="all" and c.get("tier")!=tier: return False
         if status and status!="all":
             if status == "Perhatian":
@@ -1447,3 +1450,135 @@ def category_month_matrix(year: Optional[int] = Query(None), channels: Optional[
     month_totals = [round(sum(kat_m[k].get(mo, 0.0) for k in cats)) for mo in range(1, 13)]
     return {"year": int(year), "matrix": matrix, "month_totals": month_totals,
             "n_customers_filter": len(codes), "n_customers_beli": len(active), "years_available": yl}
+
+
+# ---------- Ritme beli (dipakai panel 'Ritme Beli' & filter tabel customer) ----------
+RITME_ORDER = ["Mingguan", "2 Mingguan", "Bulanan", "2 Bulanan", ">2 Bulan"]
+
+def _ritme(iv):
+    if not iv:
+        return None
+    iv = float(iv)
+    return ("Mingguan" if iv <= 7 else "2 Mingguan" if iv <= 14 else "Bulanan" if iv <= 30
+            else "2 Bulanan" if iv <= 60 else ">2 Bulan")
+
+def _kondisi_ritme(c):
+    """sesuai / telat (lewat ritme normal, <=180 hari) / hilang (>180 hari)."""
+    d = c.get("days_since_last_order"); iv = c.get("interval_normal_hari")
+    if d is None:
+        return "hilang"
+    d = float(d)
+    if d > 180:
+        return "hilang"
+    if iv and d > float(iv):
+        return "telat"
+    return "sesuai"
+
+
+@router.get("/customer-action")
+def customer_action(years: Optional[str] = Query(None), channels: Optional[str] = Query(None),
+                    status: Optional[str] = Query(None), tier: Optional[str] = Query(None),
+                    search: Optional[str] = Query(None), holders: Optional[str] = Query(None),
+                    top: int = Query(10)):
+    """Panel aksi Customer Dashboard: Customer Kunci (top N + risiko), konsentrasi 80%,
+    ritme beli (sesuai/telat/hilang) & one-time buyer. Ikut filter halaman + cakupan akses."""
+    db = get_client()
+    chs = _csv(channels)
+    yl = sorted({int(r["tahun"]) for r in _fetch_all_rows("agg_category_month", "tahun") if r.get("tahun")})
+    ysel = [int(y) for y in _csv(years)] or ([yl[-1]] if yl else [2026])
+    cy = max(ysel); py = cy - 1
+
+    # revenue per customer (tahun terpilih) + YoY periode setara
+    rows, i, step = [], 0, 1000
+    while True:
+        q = db.table("agg_customer_month").select("customer_code,tahun,bulan,channel,revenue").in_("tahun", sorted(set(ysel) | {py}))
+        if chs: q = q.in_("channel", chs)
+        d = q.range(i, i + step - 1).execute().data or []
+        rows.extend(d)
+        if len(d) < step: break
+        i += step
+    max_m_cy = max([int(r["bulan"]) for r in rows if int(r["tahun"]) == cy] or [12])
+    rev_sel = defaultdict(float); rev_cy = defaultdict(float); rev_py = defaultdict(float)
+    for r in rows:
+        y = int(r["tahun"]); m = int(r["bulan"]); v = float(r.get("revenue") or 0); c = r["customer_code"]
+        if y in ysel: rev_sel[c] += v
+        if y == cy and m <= max_m_cy: rev_cy[c] += v
+        if y == py and m <= max_m_cy: rev_py[c] += v
+
+    # customer yang lolos filter (aturan sama dgn tabel customer)
+    dc = _fetch_all_rows("dim_customer",
+        "customer_code,customer_name,tier,days_since_last_order,interval_normal_hari,jumlah_bills,"
+        "monetary,salesperson_utama,salesperson_history,channel_utama")
+    hset = {h.strip().lower() for h in (holders or "").split(",") if h.strip()} or None
+    qs = (search or "").strip().lower()
+    cust = []
+    for c in dc:
+        st = status_recency(c.get("days_since_last_order"))
+        if status and status != "all":
+            if status == "Perhatian":
+                if st not in ("Tidak Aktif", "Hilang"): continue
+            elif st != status: continue
+        if tier and tier != "all" and c.get("tier") != tier: continue
+        if qs and qs not in (c.get("customer_name") or "").lower(): continue
+        if hset is not None:
+            ever = {(c.get("salesperson_utama") or "").strip().lower()}
+            ever |= {(h.get("slp_name") or "").strip().lower() for h in (c.get("salesperson_history") or [])}
+            if not (ever & hset): continue
+        if chs and c.get("channel_utama") not in chs and rev_sel.get(c["customer_code"], 0) <= 0: continue
+        c["_st"] = st; cust.append(c)
+
+    # ---- Customer Kunci + konsentrasi ----
+    tot = sum(rev_sel.get(c["customer_code"], 0.0) for c in cust)
+    ranked = sorted((c for c in cust if rev_sel.get(c["customer_code"], 0) > 0),
+                    key=lambda c: -rev_sel[c["customer_code"]])
+    key = []
+    for c in ranked[:top]:
+        code = c["customer_code"]; r = rev_sel[code]
+        yoy = round((rev_cy[code] - rev_py[code]) / rev_py[code] * 100, 1) if rev_py.get(code) else None
+        kond = _kondisi_ritme(c)
+        risiko = (kond != "sesuai") or (yoy is not None and yoy <= -10)
+        alasan = []
+        if kond == "telat": alasan.append("telat dari ritme beli")
+        if kond == "hilang": alasan.append(">6 bln tak beli")
+        if yoy is not None and yoy <= -10: alasan.append(f"turun {abs(yoy)}% YoY")
+        key.append({"customer_code": code, "customer_name": c.get("customer_name") or code,
+                    "salesperson": c.get("salesperson_utama"), "revenue": round(r),
+                    "share": round(r / tot * 100, 1) if tot else 0, "yoy": yoy, "status": c["_st"],
+                    "days_since": c.get("days_since_last_order"), "interval": c.get("interval_normal_hari"),
+                    "avg_bulan": round(float(c.get("monetary") or 0)), "risiko": risiko, "alasan": alasan})
+    top_share = round(sum(k["revenue"] for k in key) / tot * 100, 1) if tot else 0
+    cum, n80 = 0.0, 0
+    for c in ranked:
+        cum += rev_sel[c["customer_code"]]; n80 += 1
+        if tot and cum >= 0.8 * tot: break
+    n_buyers = len(ranked)
+    risk_key = [k for k in key if k["risiko"]]
+
+    # ---- Ritme beli ----
+    rb = {k: {"ritme": k, "sesuai": 0, "telat": 0, "hilang": 0, "risk_telat": 0.0} for k in RITME_ORDER}
+    one_time = {"n": 0, "baru_3bln": 0, "revenue": 0.0}
+    for c in cust:
+        rt = _ritme(c.get("interval_normal_hari"))
+        if not rt:
+            if int(c.get("jumlah_bills") or 0) <= 1:
+                one_time["n"] += 1; one_time["revenue"] += rev_sel.get(c["customer_code"], 0.0)
+                if c.get("days_since_last_order") is not None and float(c["days_since_last_order"]) <= 90:
+                    one_time["baru_3bln"] += 1
+            continue
+        kd = _kondisi_ritme(c); rb[rt][kd] += 1
+        if kd == "telat": rb[rt]["risk_telat"] += float(c.get("monetary") or 0)
+    ritme = [dict(v, risk_telat=round(v["risk_telat"])) for v in rb.values()]
+    n_telat = sum(v["telat"] for v in ritme); risk_telat = sum(v["risk_telat"] for v in ritme)
+    worst = max(ritme, key=lambda v: v["telat"]) if ritme else None
+    n_repeat = sum(v["sesuai"] + v["telat"] + v["hilang"] for v in ritme)
+
+    return {
+        "year": cy, "years": ysel, "n_customers": len(cust), "n_buyers": n_buyers, "total_revenue": round(tot),
+        "key_customers": key, "top_share": top_share,
+        "n_risk_key": len(risk_key), "risk_key_avg_bulan": round(sum(k["avg_bulan"] for k in risk_key)),
+        "pareto80": {"n": n80, "pct_customer": round(n80 / n_buyers * 100, 1) if n_buyers else 0},
+        "ritme": ritme, "n_telat": n_telat, "risk_telat": round(risk_telat),
+        "ritme_terbanyak_telat": worst["ritme"] if worst and worst["telat"] else None,
+        "one_time": {"n": one_time["n"], "baru_3bln": one_time["baru_3bln"], "revenue": round(one_time["revenue"]),
+                     "pct": round(one_time["n"] / (one_time["n"] + n_repeat) * 100, 1) if (one_time["n"] + n_repeat) else 0},
+    }

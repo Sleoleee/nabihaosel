@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import {
   BarChart, Bar, ComposedChart, Line, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, Cell, ScatterChart, Scatter, ZAxis, Legend,
@@ -11,7 +11,7 @@ import { useAuth } from '../context/Auth'
 import { scopeNames } from '../auth/access'
 import {
   getCustomerAnalytics, getCustomerLifecycle, getCustomerCohort, getCustomerListNew,
-  getCustomerBridge, getCustomerDetail, getCustomerGroups, getGroupMembers, getCustomerMonths, getCategoryMonthMatrix,
+  getCustomerBridge, getCustomerDetail, getCustomerGroups, getGroupMembers, getCustomerMonths, getCategoryMonthMatrix, getCustomerAction,
 } from '../utils/api'
 
 // Palet warna SP dalam tone merah brand (+ abu utk Tanpa Pemegang).
@@ -53,6 +53,8 @@ export default function CustomerIntelligence() {
   const [life, setLife] = useState(null)
   const [cohort, setCohort] = useState(null)
   const [list, setList] = useState(null)
+  const [ritmeSel, setRitmeSel] = useState(null)   // {ritme, kondisi} dari klik panel Ritme Beli
+  const tableRef = useRef(null)
   const holders = useMemo(() => (scopeNames(user) || []).join(',') || undefined, [user])
   const scopedList = list?.data || []   // server sudah menerapkan cakupan (param holders)
   const [attention, setAttention] = useState(null)
@@ -124,9 +126,26 @@ export default function CustomerIntelligence() {
   useEffect(() => {
     if (!g?.ready) return
     getCustomerListNew({ tier, status, search, page, limit:25, holders,
+      ritme: ritmeSel?.ritme, kondisi: ritmeSel?.kondisi,
       channel: g.channels?.length===1?g.channels[0]:undefined }).then(setList).catch(()=>{})
-  }, [g?.ready, tier, status, search, page, channels, holders])
-  useEffect(()=>setPage(1),[tier,status,search])
+  }, [g?.ready, tier, status, search, page, channels, holders, ritmeSel])
+  useEffect(()=>setPage(1),[tier,status,search,ritmeSel])
+
+  // Panel aksi: Customer Kunci & Ritme Beli (ikut filter halaman + akses)
+  const [act, setAct] = useState(null)
+  const [actLoading, setActLoading] = useState(true)
+  useEffect(() => {
+    if (!g?.ready) return
+    setActLoading(true)
+    getCustomerAction({ years, channels, status, tier, search: search || undefined, holders })
+      .then(setAct).catch(()=>setAct(null)).finally(()=>setActLoading(false))
+  }, [g?.ready, years, channels, status, tier, search, holders])
+  const openCustomer = (code) => { setDetail({loading:true}); getCustomerDetail(code).then(setDetail).catch(()=>setDetail(null)) }
+  const pickRitme = (ritme, kondisi) => {
+    setRitmeSel(cur => (cur && cur.ritme===ritme && cur.kondisi===kondisi) ? null : { ritme, kondisi })
+    setGroupMode('individu')
+    setTimeout(()=>tableRef.current?.scrollIntoView({ behavior:'smooth', block:'start' }), 50)
+  }
 
   // Matriks kategori x bulan untuk SEMUA customer yang lolos filter (status/tier/cari/akses/channel)
   const [catYear, setCatYear] = useState(null)
@@ -242,6 +261,7 @@ export default function CustomerIntelligence() {
       </div>
 
       {/* Daftar Customer — Individu / Group */}
+      <div ref={tableRef} style={{ scrollMarginTop:170 }} />
       <Card style={{ padding:16 }}>
         <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:8, flexWrap:'wrap', gap:8 }}>
           <div>
@@ -256,6 +276,12 @@ export default function CustomerIntelligence() {
             ))}
           </div>
         </div>
+        {groupMode==='individu' && ritmeSel && (
+          <div style={{ display:'flex', alignItems:'center', gap:8, background:'#fdecef', border:'1px solid #f5c2cd', borderRadius:8, padding:'6px 10px', marginBottom:10, fontSize:12 }}>
+            <span>Menampilkan customer ritme <b>{ritmeSel.ritme}</b> yang <b style={{color:'#d31137'}}>{ritmeSel.kondisi==='telat'?'telat dari ritme belinya':ritmeSel.kondisi==='hilang'?'sudah >6 bulan tak beli':'masih sesuai ritme'}</b></span>
+            <button onClick={()=>setRitmeSel(null)} style={{ marginLeft:'auto', border:'1px solid #e5a3b0', background:'#fff', borderRadius:6, padding:'2px 8px', cursor:'pointer', fontSize:11.5 }}>✕ Hapus filter</button>
+          </div>
+        )}
         {groupMode==='individu' ? (
           <>
           {!list ? <Skeleton height={200}/> : !scopedList.length ? <div style={{ textAlign:'center', padding:'30px 0', color:'#888', fontSize:13 }}>Tidak ada customer sesuai filter.</div> : (
@@ -418,35 +444,79 @@ export default function CustomerIntelligence() {
         })()}
       </Card>
 
-      {/* Baris 5 — Concentration + Reorder */}
-      <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:12 }}>
+      {/* Customer Kunci + Ritme Beli — panel aksi */}
+      <div style={{ display:'grid', gridTemplateColumns:'minmax(0,1fr) minmax(0,1fr)', gap:12, alignItems:'stretch' }}>
         <Card style={{ padding:16 }}>
-          <div style={{ fontSize:13, fontWeight:600, marginBottom:4 }}>Revenue Concentration</div>
-          <div style={{ fontSize:10.5, color:'#aaa', marginBottom:8 }}>Top 10 customer = <b style={{color:'#d31137'}}>{an?.concentration?.top10_pct ?? 0}%</b> revenue.</div>
-          {loading ? <Skeleton height={180}/> : (
-            <ResponsiveContainer width="100%" height={190}>
-              <ComposedChart data={an?.concentration?.pareto||[]}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0"/>
-                <XAxis dataKey="rank" tick={{fontSize:10,fill:'#888'}} label={{value:'peringkat customer',position:'insideBottom',offset:-2,fontSize:10,fill:'#aaa'}}/>
-                <YAxis domain={[0,100]} tickFormatter={v=>v+'%'} tick={{fontSize:10,fill:'#888'}} width={36}/>
-                <Tooltip {...tt} formatter={(v)=>`${v}%`}/>
-                <Line type="monotone" dataKey="cum" name="kumulatif" stroke="#d31137" strokeWidth={2} dot={false}/>
-              </ComposedChart>
-            </ResponsiveContainer>
-          )}
+          <div style={{ fontSize:13, fontWeight:600 }}>Customer Kunci</div>
+          {actLoading ? <Skeleton height={300}/> : !act?.key_customers?.length ? <div style={{color:'#888',fontSize:13,padding:'20px 0'}}>Tidak ada data untuk filter ini</div> : (<>
+            <div style={{ fontSize:12.5, color:'#333', margin:'6px 0 2px', lineHeight:1.45 }}>
+              Top {act.key_customers.length} customer = <b style={{color:'#d31137'}}>{act.top_share}%</b> revenue {act.years.join(', ')}.{' '}
+              {act.n_risk_key>0
+                ? <>Sebanyak <b style={{color:'#d31137'}}>{act.n_risk_key}</b> di antaranya berisiko (±{formatRupiahShort(act.risk_key_avg_bulan)}/bulan).</>
+                : <span style={{color:'#15803d'}}>Semuanya dalam kondisi aman.</span>}
+            </div>
+            <div style={{ fontSize:11, color:'#888', marginBottom:10 }}>{formatNumber(act.pareto80.n)} customer ({act.pareto80.pct_customer}% dari yang bertransaksi) menyumbang 80% revenue. <b style={{color:'#555'}}>Aksi:</b> kunjungi & jaga yang bertanda merah.</div>
+            <div style={{ overflowX:'auto' }}>
+              <table style={{ width:'100%', borderCollapse:'collapse', fontSize:11.5 }}>
+                <thead><tr style={{ color:'#888', fontSize:10.5, borderBottom:'2px solid #f0f0f0' }}>
+                  {['#','Customer','Salesperson','Revenue','Share','YoY','Beli terakhir'].map((h,i)=><th key={h} style={{ padding:'5px 6px', textAlign:i<=2?'left':'right', fontWeight:600, whiteSpace:'nowrap' }}>{h}</th>)}
+                </tr></thead>
+                <tbody>
+                  {act.key_customers.map((k,i)=>(
+                    <tr key={k.customer_code} style={{ borderBottom:'1px solid #f5f5f5', background:k.risiko?'#fff5f7':'transparent' }}>
+                      <td style={{ padding:'5px 6px', color:'#bbb' }}>{i+1}</td>
+                      <td style={{ padding:'5px 6px', maxWidth:170, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }} title={k.alasan.length?`Berisiko: ${k.alasan.join(', ')}`:'Aman'}>
+                        <span style={{ display:'inline-block', width:7, height:7, borderRadius:'50%', background:k.risiko?'#d31137':'#22c55e', marginRight:6 }}/>
+                        <span onClick={()=>openCustomer(k.customer_code)} style={{ color:'#d31137', cursor:'pointer', fontWeight:600 }}>{k.customer_name}</span>
+                        {k.risiko && <div style={{ fontSize:10, color:'#d31137', marginLeft:13 }}>{k.alasan.join(' · ')}</div>}
+                      </td>
+                      <td style={{ padding:'5px 6px', color:'#666', whiteSpace:'nowrap' }}>{k.salesperson||'—'}</td>
+                      <td style={{ padding:'5px 6px', textAlign:'right', fontWeight:600, whiteSpace:'nowrap' }}>{formatRupiahShort(k.revenue)}</td>
+                      <td style={{ padding:'5px 6px', textAlign:'right', color:'#888' }}>{k.share}%</td>
+                      <td style={{ padding:'5px 6px', textAlign:'right', color:k.yoy==null?'#bbb':k.yoy>=0?'#15803d':'#d31137', whiteSpace:'nowrap' }}>{k.yoy==null?'—':`${k.yoy>0?'▲':'▼'}${Math.abs(k.yoy)}%`}</td>
+                      <td style={{ padding:'5px 6px', textAlign:'right', color:'#666', whiteSpace:'nowrap' }}>{k.days_since==null?'—':`${k.days_since} hr`}{k.interval?<span style={{color:'#aaa'}}> / ritme {Math.round(k.interval)} hr</span>:''}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>)}
         </Card>
+
         <Card style={{ padding:16 }}>
-          <div style={{ fontSize:13, fontWeight:600, marginBottom:4 }}>Reorder Behaviour</div>
-          <div style={{ fontSize:10.5, color:'#aaa', marginBottom:8 }}>Repeat Rate <b style={{color:'#15803d'}}>{an?.reorder?.repeat_rate ?? 0}%</b> · distribusi jeda beli & jumlah nota.</div>
-          {loading ? <Skeleton height={180}/> : (
-            <ResponsiveContainer width="100%" height={190}>
-              <BarChart data={an?.reorder?.interval_dist||[]}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0"/>
-                <XAxis dataKey="k" tick={{fontSize:10,fill:'#888'}}/><YAxis tick={{fontSize:10,fill:'#888'}} width={30}/>
-                <Tooltip {...tt}/><Bar dataKey="v" name="customer" fill="#fc93a6" radius={[3,3,0,0]}/>
+          <div style={{ fontSize:13, fontWeight:600 }}>Ritme Beli & Siapa yang Telat</div>
+          {actLoading ? <Skeleton height={300}/> : !act?.ritme ? <div style={{color:'#888',fontSize:13,padding:'20px 0'}}>Tidak ada data untuk filter ini</div> : (<>
+            <div style={{ fontSize:12.5, color:'#333', margin:'6px 0 2px', lineHeight:1.45 }}>
+              {act.n_telat>0
+                ? <><b style={{color:'#d31137'}}>{formatNumber(act.n_telat)}</b> customer telat beli dari ritme normalnya (±{formatRupiahShort(act.risk_telat)}/bulan berisiko){act.ritme_terbanyak_telat?<>, terbanyak di ritme <b>{act.ritme_terbanyak_telat}</b></>:''}.</>
+                : <span style={{color:'#15803d'}}>Tidak ada customer yang telat dari ritme belinya.</span>}
+            </div>
+            <div style={{ fontSize:11, color:'#888', marginBottom:10 }}>Ritme = jeda beli normal tiap customer. Telat = sudah lewat ritmenya tapi belum &gt;6 bulan. <b style={{color:'#555'}}>Aksi:</b> klik batang merah untuk daftar telepon/kunjungan.</div>
+            <ResponsiveContainer width="100%" height={210}>
+              <BarChart data={act.ritme} margin={{ top:4, right:6, left:0, bottom:0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" vertical={false}/>
+                <XAxis dataKey="ritme" tick={{fontSize:10.5,fill:'#666'}}/>
+                <YAxis tick={{fontSize:10,fill:'#888'}} width={34}/>
+                <Tooltip cursor={{fill:'rgba(0,0,0,0.04)'}} content={({active,payload})=>{
+                  if(!active||!payload?.length) return null; const d=payload[0].payload
+                  return <div style={{ background:'#1a1a1a', color:'#fff', borderRadius:8, padding:'8px 11px', fontSize:11.5 }}>
+                    <div style={{ fontWeight:700, marginBottom:3 }}>Ritme {d.ritme}</div>
+                    <div>Sesuai ritme: {formatNumber(d.sesuai)}</div>
+                    <div style={{color:'#ff8fa3'}}>Telat: {formatNumber(d.telat)} · ±{formatRupiahShort(d.risk_telat)}/bln</div>
+                    <div style={{color:'#bbb'}}>Hilang (&gt;6 bln): {formatNumber(d.hilang)}</div>
+                    <div style={{color:'#999',marginTop:3,fontSize:10.5}}>Klik segmen untuk lihat daftarnya</div>
+                  </div>}}/>
+                <Legend wrapperStyle={{fontSize:11}}/>
+                <Bar dataKey="sesuai" name="Sesuai ritme" stackId="r" fill="#d9d4d1" cursor="pointer" onClick={(d)=>pickRitme(d.ritme,'sesuai')}/>
+                <Bar dataKey="telat" name="Telat" stackId="r" fill="#d31137" cursor="pointer" onClick={(d)=>pickRitme(d.ritme,'telat')}/>
+                <Bar dataKey="hilang" name="Hilang >6 bln" stackId="r" fill="#6b6461" cursor="pointer" radius={[3,3,0,0]} onClick={(d)=>pickRitme(d.ritme,'hilang')}/>
               </BarChart>
             </ResponsiveContainer>
-          )}
+            <div style={{ display:'flex', gap:10, alignItems:'center', marginTop:10, background:'#f8f8f8', borderRadius:8, padding:'8px 12px', fontSize:12 }}>
+              <span style={{ fontSize:18, fontWeight:700, color:'#4a6fa5' }}>{formatNumber(act.one_time.n)}</span>
+              <span style={{ color:'#555', lineHeight:1.35 }}>customer <b>baru beli sekali</b> ({act.one_time.pct}%) · {formatNumber(act.one_time.baru_3bln)} di antaranya beli dalam 3 bulan terakhir. <b>Peluang:</b> dorong order kedua.</span>
+            </div>
+          </>)}
         </Card>
       </div>
 
