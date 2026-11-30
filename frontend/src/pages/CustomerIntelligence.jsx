@@ -72,7 +72,6 @@ export default function CustomerIntelligence() {
     return out.length ? out.join(',') : '__tidak_ada__'
   }, [user, spSel, spvSel, fopts])  // eslint-disable-line
   const scopedList = list?.data || []   // server sudah menerapkan cakupan (param holders)
-  const [attention, setAttention] = useState(null)
   const [bridge, setBridge] = useState(null)
   const [detail, setDetail] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -90,12 +89,9 @@ export default function CustomerIntelligence() {
 
   useEffect(() => {
     if (!g?.ready) return
-    // Bagian ringan (dim_customer + cohort + daftar overdue) — tampil duluan.
+    // Bagian ringan (dim_customer) — tampil duluan.
     setLoading(true)
-    Promise.all([
-      getCustomerAnalytics({ channels, holders }),
-      getCustomerListNew({ page:1, limit:8, status:'Perhatian', holders, channel: g.channels?.length===1?g.channels[0]:undefined }),
-    ]).then(([a,at])=>{ setAn(a); setAttention(at?.data||[]) })
+    getCustomerAnalytics({ channels, holders }).then(setAn)
       .catch(()=>{}).finally(()=>setLoading(false))
   }, [g?.ready, years, channels, holders])
 
@@ -273,7 +269,7 @@ export default function CustomerIntelligence() {
       <div style={{ position:'sticky', top:108, zIndex:80, background:'#fff', borderBottom:'1px solid #e5e7eb',
         padding:'8px 32px', marginLeft:-32, marginRight:-32, display:'flex', gap:10, alignItems:'center', flexWrap:'wrap' }}>
         <span style={{ fontSize:11, fontWeight:700, color:'#888' }}>FILTER CUSTOMER</span>
-        <select style={selStyle} value={status} onChange={e=>setStatus(e.target.value)}><option value="all">Semua Status</option><option value="Aktif">Aktif</option><option value="Tidak Aktif">Tidak Aktif</option><option value="Hilang">Hilang</option></select>
+        <select style={selStyle} value={status} onChange={e=>setStatus(e.target.value)}><option value="all">Semua Status</option><option value="Aktif">Aktif</option><option value="Tidak Aktif">Tidak Aktif</option><option value="Hilang">Hilang</option><option value="Perhatian">Perlu Perhatian (Tidak Aktif + Hilang)</option></select>
         <select style={selStyle} value={tier} onChange={e=>setTier(e.target.value)}><option value="all">Semua Tier</option>{(an?.tier_dist||[]).map(t=><option key={t.tier} value={t.tier}>{t.tier}</option>)}</select>
         <select style={{...selStyle, ...(user?.scope!=='all'?{background:'#f4f4f5',cursor:'not-allowed'}:{})}} value={spvSel}
           disabled={user?.scope!=='all'} onChange={e=>{ setSpvSel(e.target.value); setSpSel('') }} title={user?.scope!=='all'?'Dikunci sesuai hak akses':''}>
@@ -694,32 +690,6 @@ export default function CustomerIntelligence() {
         </div>
         {cmxLoading ? <Skeleton height={300}/> : <CategoryMatrix matrix={cmx?.matrix} monthTotals={cmx?.month_totals} dimMonths={g?.months} />}
       </Card>
-
-      {/* Baris 7 — Customer Perlu Perhatian */}
-      <Card style={{ padding:16 }}>
-        <div style={{ fontSize:13, fontWeight:600, marginBottom:8 }}>Customer Perlu Perhatian <span style={{fontSize:11,fontWeight:400,color:'#888'}}>· Tidak Aktif &amp; Hilang, urut revenue tertinggi</span></div>
-        {loading ? <Skeleton height={160}/> : !attention?.length ? <div style={{color:'#22c55e',fontSize:13}}>✓ Tidak ada customer tidak aktif / hilang</div> : (
-          <div style={{ overflowX:'auto' }}>
-            <table style={{ width:'100%', borderCollapse:'collapse', fontSize:12 }}>
-              <thead><tr style={{ borderBottom:'1px solid #f0f0f0' }}>{['Nama','Status','Tier','Salesperson','Terakhir Beli','Sejak beli','Revenue'].map(h=><th key={h} style={{ padding:'5px 8px', textAlign:'left', color:'#888', fontSize:11, fontWeight:600 }}>{h}</th>)}</tr></thead>
-              <tbody>
-                {attention.map((c,i)=>(
-                  <tr key={i} style={{ borderBottom:'1px solid #f5f5f5' }}>
-                    <td style={{ padding:'5px 8px', fontWeight:600, maxWidth:150, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{c.customer_name}</td>
-                    <td style={{ padding:'5px 8px' }}><StatusPill s={c.status}/></td>
-                    <td style={{ padding:'5px 8px', fontSize:11 }}>{String(c.tier||'').split(' — ')[0]}</td>
-                    <td style={{ padding:'5px 8px', fontSize:11, color:'#666' }}>{c.salesperson_utama||'-'}</td>
-                    <td style={{ padding:'5px 8px', fontSize:11, color:'#666' }}>{c.last_order_date}</td>
-                    <td style={{ padding:'5px 8px', color:'#b45309', fontWeight:600 }}>{c.days_since_last_order==null?'—':`${c.days_since_last_order} hari`}</td>
-                    <td style={{ padding:'5px 8px', fontWeight:600 }}>{formatRupiahShort(c.total_revenue)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Card>
-
 
       {/* Customer Detail Drawer */}
       {detail && <CustomerDrawer detail={detail} onClose={()=>setDetail(null)} />}
