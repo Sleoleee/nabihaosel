@@ -165,7 +165,7 @@ export default function CustomerIntelligence() {
   const newCust = (life||[]).reduce((s,m)=>s+m.New,0)
   // tier_dist sudah urut Tier 1 -> 13 dari backend
   const tierData = (an?.tier_dist||[]).filter(t=>t.count>0)
-    .map(t=>({ full:t.tier, tier:String(t.tier).split(' — ')[0], range:tierRange(t.tier), count:t.count, revenue:t.revenue, pctRev:t.pctRev }))
+    .map(t=>({ full:t.tier, tier:String(t.tier).split(' — ')[0], range:tierRange(t.tier), count:t.count, revenue:t.revenue, pctRev:t.pct_rev }))
   const statusData = an?.status_dist || []
   const selStyle = { border:'1px solid #ddd', borderRadius:6, padding:'5px 8px', fontSize:12, background:'#fff', cursor:'pointer' }
 
