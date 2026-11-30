@@ -63,7 +63,7 @@ export default function CustomerIntelligence() {
   const [tier, setTier] = useState('all')
   const [status, setStatus] = useState('all'); const [search, setSearch] = useState(''); const [page, setPage] = useState(1)
   const [lifeMode, setLifeMode] = useState('count')
-  const [groupMode, setGroupMode] = useState('group')   // group | individu
+  const [groupMode, setGroupMode] = useState('individu')   // individu | group
   const [ranking, setRanking] = useState(null)
   const [grpDetail, setGrpDetail] = useState(null)      // {group, members, loading}
   const [rankLoading, setRankLoading] = useState(true)
@@ -98,9 +98,28 @@ export default function CustomerIntelligence() {
   useEffect(() => {
     if (!g?.ready) return
     setRankLoading(true)
-    getCustomerGroups({ mode: groupMode, years, channels })
+    if (groupMode !== 'group') { setRankLoading(false); return }
+    getCustomerGroups({ mode: 'group', years, channels })
       .then(setRanking).catch(()=>setRanking(null)).finally(()=>setRankLoading(false))
   }, [g?.ready, groupMode, years, channels])
+  useEffect(()=>setPage(1),[groupMode])
+
+  // Mode Group: HANYA group induk (entri individu tanpa group dibuang), ikut pencarian & cakupan akses
+  const groupRows = useMemo(() => {
+    const allow = scopeNames(user)
+    const set = allow ? new Set(allow.map(x=>x.trim().toLowerCase())) : null
+    const q = (search||'').trim().toLowerCase()
+    return (ranking?.entities||[])
+      .filter(e => e.is_group)
+      .filter(e => !q || (e.label||'').toLowerCase().includes(q))
+      .filter(e => !set || set.has((e.salesperson||'').trim().toLowerCase()))
+  }, [ranking, search, user])
+  const groupStats = useMemo(() => {
+    const total = groupRows.reduce((a,e)=>a+(e.revenue||0),0)
+    const top5 = groupRows.slice(0,5).reduce((a,e)=>a+(e.revenue||0),0)
+    const all = ranking?.total_revenue || 0
+    return { total, top5: total?Math.round(top5/total*1000)/10:0, shareAll: all?Math.round(total/all*1000)/10:0 }
+  }, [groupRows, ranking])
 
   useEffect(() => {
     if (!g?.ready) return
@@ -155,57 +174,99 @@ export default function CustomerIntelligence() {
         ))}
       </div>
 
-      {/* Baris 1.5 — Peringkat Group vs Individu */}
+      {/* Daftar Customer — Individu / Group */}
       <Card style={{ padding:16 }}>
-        <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:4, flexWrap:'wrap', gap:8 }}>
+        <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:8, flexWrap:'wrap', gap:8 }}>
           <div>
-            <div style={{ fontSize:13, fontWeight:600 }}>Peringkat {groupMode==='group'?'Group':'Individu'} — siapa tertinggi</div>
-            <div style={{ fontSize:10.5, color:'#aaa' }}>Beberapa client di bawah satu group induk dijumlahkan. Mode Individu memecah kembali per customer.</div>
+            <div style={{ fontSize:13, fontWeight:600 }}>Daftar Customer {groupMode==='group'?'— Group':'— Individu'}</div>
+            <div style={{ fontSize:10.5, color:'#aaa' }}>{groupMode==='group'?'Hanya group induk: revenue semua outlet di bawah satu group dijumlahkan. Klik nama group untuk melihat anggotanya.':'Per customer (kode customer). Klik nama untuk detail.'}</div>
           </div>
           <div style={{ display:'flex', border:'1px solid #e8e8e8', borderRadius:8, overflow:'hidden' }}>
-            {[['group','Group'],['individu','Individu']].map(([m,l])=>(
+            {[['individu','Individu'],['group','Group']].map(([m,l])=>(
               <button key={m} onClick={()=>setGroupMode(m)} style={{
                 padding:'6px 16px', fontSize:12.5, border:'none', cursor:'pointer', fontWeight:600,
                 background: groupMode===m?'#d31137':'#fff', color: groupMode===m?'#fff':'#666' }}>{l}</button>
             ))}
           </div>
         </div>
-        {rankLoading ? <Skeleton height={280}/> : !ranking?.entities?.length ? (
-          <div style={{color:'#888',fontSize:13,padding:'20px 0'}}>Tidak ada data untuk filter ini. (Pastikan tabel <code>customer_group</code> sudah diisi via load_customer_group.py.)</div>
+        {groupMode==='individu' ? (
+          <>
+          {!list ? <Skeleton height={200}/> : !scopedList.length ? <div style={{ textAlign:'center', padding:'30px 0', color:'#888', fontSize:13 }}>Tidak ada customer sesuai filter.</div> : (
+            <>
+              <div style={{ overflowX:'auto' }}>
+                <table style={{ width:'100%', borderCollapse:'collapse', fontSize:12 }}>
+                  <thead><tr style={{ borderBottom:'2px solid #f0f0f0' }}>{['Nama','Status','Tier','Total Revenue','Avg/Bulan','Bills','Kategori Fav','Item Fav','Terakhir Beli'].map(h=><th key={h} style={{ padding:'6px 8px', textAlign:'left', color:'#888', fontSize:11, fontWeight:600, whiteSpace:'nowrap' }}>{h}</th>)}</tr></thead>
+                  <tbody>
+                    {scopedList.map((c,i)=>{ const rowBg=c.status==='Hilang'?'#f1f5f9':c.status==='Tidak Aktif'?'#fff8e1':'transparent'
+                      return (
+                      <tr key={i} style={{ background:rowBg, borderBottom:'1px solid #f5f5f5' }}>
+                        <td onClick={()=>{ setDetail({loading:true}); getCustomerDetail(c.customer_code).then(d=>setDetail(d&&d.customer?{...d,customer:{...d.customer,kategori_favorit:c.kategori_favorit,item_favorit:c.item_favorit,item_favorit_desc:c.item_favorit_desc,sub_item_favorit:c.sub_item_favorit}}:d)).catch(()=>setDetail(null)) }}
+                          style={{ padding:'6px 8px', fontWeight:600, maxWidth:150, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', color:'#d31137', cursor:'pointer' }}>{c.customer_name}</td>
+                        <td style={{ padding:'6px 8px' }}><StatusPill s={c.status}/></td>
+                        <td style={{ padding:'6px 8px', fontSize:11 }}><span style={{ background:'#f1f5f9', color:'#475569', padding:'2px 6px', borderRadius:4 }}>{String(c.tier||'').split(' — ')[0]}</span></td>
+                        <td style={{ padding:'6px 8px', whiteSpace:'nowrap' }}>{formatRupiahShort(c.total_revenue)}</td>
+                        <td style={{ padding:'6px 8px', whiteSpace:'nowrap' }}>{formatRupiahShort(c.avg_spending_per_month_active)}</td>
+                        <td style={{ padding:'6px 8px' }}>{c.jumlah_bills}</td>
+                        <td style={{ padding:'6px 8px', fontSize:11, color:'#555', maxWidth:120, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{c.kategori_favorit||'—'}</td>
+                        <td style={{ padding:'6px 8px', fontSize:11, color:'#555', maxWidth:140, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }} title={c.item_favorit_desc||''}>{c.sub_item_favorit||c.item_favorit_desc||c.item_favorit||'—'}</td>
+                        <td style={{ padding:'6px 8px', fontSize:11, color:'#666' }}>{c.last_order_date}</td>
+                      </tr>
+                    )})}
+                  </tbody>
+                </table>
+              </div>
+              <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginTop:12 }}>
+                <span style={{ fontSize:12, color:'#888' }}>{list.total} customer</span>
+                <div style={{ display:'flex', gap:8 }}>
+                  <button onClick={()=>setPage(p=>Math.max(1,p-1))} disabled={page===1} style={{ ...selStyle, color:page===1?'#ccc':'#333' }}>← Prev</button>
+                  <span style={{ padding:'5px 10px', fontSize:12, color:'#888' }}>Hal {page}</span>
+                  <button onClick={()=>setPage(p=>p+1)} disabled={page*25>=(list.total||0)} style={selStyle}>Next →</button>
+                </div>
+              </div>
+            </>
+          )}
+          </>
+        ) : rankLoading ? <Skeleton height={280}/> : !groupRows.length ? (
+          <div style={{color:'#888',fontSize:13,padding:'20px 0',textAlign:'center'}}>Tidak ada group sesuai filter.</div>
         ) : (<>
           <div style={{ display:'flex', gap:18, flexWrap:'wrap', margin:'6px 0 12px' }}>
-            <MiniStat label={groupMode==='group'?'Jumlah group':'Jumlah customer'} value={groupMode==='group'?`${ranking.n_group} group`:formatNumber(ranking.n_entities)} />
-            <MiniStat label="Top 5 kuasai" value={`${ranking.concentration.top5}%`} />
-            <MiniStat label="Top 10 kuasai" value={`${ranking.concentration.top10}%`} />
-            <MiniStat label="Total revenue" value={formatRupiahShort(ranking.total_revenue)} />
+            <MiniStat label='Jumlah group' value={`${groupRows.length} group`} />
+            <MiniStat label='Top 5 group kuasai' value={`${groupStats.top5}%`} />
+            <MiniStat label='Total revenue group' value={formatRupiahShort(groupStats.total)} />
+            <MiniStat label='Porsi dari total' value={`${groupStats.shareAll}%`} />
           </div>
-          <div style={{ maxHeight:360, overflowY:'auto' }}>
+          <div style={{ overflowX:'auto' }}>
             <table style={{ width:'100%', borderCollapse:'collapse', fontSize:12 }}>
-              <thead><tr style={{ position:'sticky', top:0, background:'#fff', borderBottom:'2px solid #f0f0f0' }}>
-                {['#',groupMode==='group'?'Group / Customer':'Customer','Salesperson','Outlet','Revenue','Share','YoY','Tidak aktif'].map((h,i)=>
-                  <th key={h} style={{ padding:'6px 7px', textAlign:i<=2?'left':'right', color:'#888', fontSize:10.5 }}>{h}</th>)}
+              <thead><tr style={{ borderBottom:'2px solid #f0f0f0' }}>
+                {['#','Group','Salesperson','Outlet','Total Revenue','Share','YoY','Outlet tidak aktif'].map((h,i)=>
+                  <th key={h} style={{ padding:'6px 8px', textAlign:i<=2?'left':'right', color:'#888', fontSize:11, fontWeight:600, whiteSpace:'nowrap' }}>{h}</th>)}
               </tr></thead>
               <tbody>
-                {ranking.entities.slice(0,30).map((e,i)=>(
-                  <tr key={e.key} style={{ borderBottom:'1px solid #f6f6f6' }}>
-                    <td style={{ padding:'5px 7px', color:'#bbb' }}>{i+1}</td>
-                    <td style={{ padding:'5px 7px', fontWeight:500 }}>
-                      {e.is_group ? (
-                        <span onClick={()=>{ setGrpDetail({group:e.label,loading:true}); getGroupMembers(e.label).then(setGrpDetail).catch(()=>setGrpDetail(null)) }}
-                          style={{ color:'#d31137', cursor:'pointer' }}>{e.label}</span>
-                      ) : e.label}
-                      {e.is_group && <span style={{ marginLeft:6, fontSize:9.5, padding:'1px 6px', borderRadius:10, background:'#fde3e9', color:'#d31137', fontWeight:700 }}>GROUP</span>}
+                {groupRows.slice((page-1)*25, page*25).map((e,i)=>(
+                  <tr key={e.key} style={{ borderBottom:'1px solid #f5f5f5' }}>
+                    <td style={{ padding:'6px 8px', color:'#bbb' }}>{(page-1)*25+i+1}</td>
+                    <td style={{ padding:'6px 8px', fontWeight:600 }}>
+                      <span onClick={()=>{ setGrpDetail({group:e.label,loading:true}); getGroupMembers(e.label).then(setGrpDetail).catch(()=>setGrpDetail(null)) }}
+                        style={{ color:'#d31137', cursor:'pointer' }}>{e.label}</span>
                     </td>
-                    <td style={{ padding:'5px 7px', color:'#888' }}>{e.salesperson||'—'}</td>
-                    <td style={{ padding:'5px 7px', textAlign:'right', color:'#888' }}>{e.n_customers}</td>
-                    <td style={{ padding:'5px 7px', textAlign:'right', fontWeight:600 }}>{formatRupiahShort(e.revenue)}</td>
-                    <td style={{ padding:'5px 7px', textAlign:'right', color:'#888' }}>{e.share}%</td>
-                    <td style={{ padding:'5px 7px', textAlign:'right', color:(e.growth_yoy||0)>=0?'#15803d':'#d31137' }}>{e.growth_yoy==null?'—':`${e.growth_yoy>0?'+':''}${e.growth_yoy}%`}</td>
-                    <td style={{ padding:'5px 7px', textAlign:'right', color:e.nonaktif?'#b45309':'#bbb' }}>{e.nonaktif||''}</td>
+                    <td style={{ padding:'6px 8px', color:'#666' }}>{e.salesperson||'—'}</td>
+                    <td style={{ padding:'6px 8px', textAlign:'right' }}>{e.n_customers}</td>
+                    <td style={{ padding:'6px 8px', textAlign:'right', fontWeight:600, whiteSpace:'nowrap' }}>{formatRupiahShort(e.revenue)}</td>
+                    <td style={{ padding:'6px 8px', textAlign:'right', color:'#888' }}>{e.share}%</td>
+                    <td style={{ padding:'6px 8px', textAlign:'right', color:(e.growth_yoy||0)>=0?'#15803d':'#d31137' }}>{e.growth_yoy==null?'—':`${e.growth_yoy>0?'+':''}${e.growth_yoy}%`}</td>
+                    <td style={{ padding:'6px 8px', textAlign:'right', color:e.nonaktif?'#b45309':'#bbb' }}>{e.nonaktif||'—'}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
+          </div>
+          <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginTop:12 }}>
+            <span style={{ fontSize:12, color:'#888' }}>{groupRows.length} group</span>
+            <div style={{ display:'flex', gap:8 }}>
+              <button onClick={()=>setPage(p=>Math.max(1,p-1))} disabled={page===1} style={{ ...selStyle, color:page===1?'#ccc':'#333' }}>← Prev</button>
+              <span style={{ padding:'5px 10px', fontSize:12, color:'#888' }}>Hal {page}</span>
+              <button onClick={()=>setPage(p=>p+1)} disabled={page*25>=groupRows.length} style={selStyle}>Next →</button>
+            </div>
           </div>
         </>)}
       </Card>
@@ -402,44 +463,6 @@ export default function CustomerIntelligence() {
         )}
       </Card>
 
-      {/* Baris 8 — Tabel Daftar Customer */}
-      <Card style={{ padding:16 }}>
-        <div style={{ fontSize:13, fontWeight:600, marginBottom:8 }}>Daftar Customer</div>
-        {!list ? <Skeleton height={200}/> : !scopedList.length ? <div style={{ textAlign:'center', padding:'30px 0', color:'#888', fontSize:13 }}>Tidak ada customer sesuai filter.</div> : (
-          <>
-            <div style={{ overflowX:'auto' }}>
-              <table style={{ width:'100%', borderCollapse:'collapse', fontSize:12 }}>
-                <thead><tr style={{ borderBottom:'2px solid #f0f0f0' }}>{['Nama','Status','Tier','Total Revenue','Avg/Bulan','Bills','Kategori Fav','Item Fav','Terakhir Beli'].map(h=><th key={h} style={{ padding:'6px 8px', textAlign:'left', color:'#888', fontSize:11, fontWeight:600, whiteSpace:'nowrap' }}>{h}</th>)}</tr></thead>
-                <tbody>
-                  {scopedList.map((c,i)=>{ const rowBg=c.status==='Hilang'?'#f1f5f9':c.status==='Tidak Aktif'?'#fff8e1':'transparent'
-                    return (
-                    <tr key={i} style={{ background:rowBg, borderBottom:'1px solid #f5f5f5' }}>
-                      <td onClick={()=>{ setDetail({loading:true}); getCustomerDetail(c.customer_code).then(d=>setDetail(d&&d.customer?{...d,customer:{...d.customer,kategori_favorit:c.kategori_favorit,item_favorit:c.item_favorit,item_favorit_desc:c.item_favorit_desc,sub_item_favorit:c.sub_item_favorit}}:d)).catch(()=>setDetail(null)) }}
-                        style={{ padding:'6px 8px', fontWeight:600, maxWidth:150, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', color:'#d31137', cursor:'pointer' }}>{c.customer_name}</td>
-                      <td style={{ padding:'6px 8px' }}><StatusPill s={c.status}/></td>
-                      <td style={{ padding:'6px 8px', fontSize:11 }}><span style={{ background:'#f1f5f9', color:'#475569', padding:'2px 6px', borderRadius:4 }}>{String(c.tier||'').split(' — ')[0]}</span></td>
-                      <td style={{ padding:'6px 8px', whiteSpace:'nowrap' }}>{formatRupiahShort(c.total_revenue)}</td>
-                      <td style={{ padding:'6px 8px', whiteSpace:'nowrap' }}>{formatRupiahShort(c.avg_spending_per_month_active)}</td>
-                      <td style={{ padding:'6px 8px' }}>{c.jumlah_bills}</td>
-                      <td style={{ padding:'6px 8px', fontSize:11, color:'#555', maxWidth:120, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{c.kategori_favorit||'—'}</td>
-                      <td style={{ padding:'6px 8px', fontSize:11, color:'#555', maxWidth:140, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }} title={c.item_favorit_desc||''}>{c.sub_item_favorit||c.item_favorit_desc||c.item_favorit||'—'}</td>
-                      <td style={{ padding:'6px 8px', fontSize:11, color:'#666' }}>{c.last_order_date}</td>
-                    </tr>
-                  )})}
-                </tbody>
-              </table>
-            </div>
-            <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginTop:12 }}>
-              <span style={{ fontSize:12, color:'#888' }}>{list.total} customer</span>
-              <div style={{ display:'flex', gap:8 }}>
-                <button onClick={()=>setPage(p=>Math.max(1,p-1))} disabled={page===1} style={{ ...selStyle, color:page===1?'#ccc':'#333' }}>← Prev</button>
-                <span style={{ padding:'5px 10px', fontSize:12, color:'#888' }}>Hal {page}</span>
-                <button onClick={()=>setPage(p=>p+1)} disabled={page*25>=(list.total||0)} style={selStyle}>Next →</button>
-              </div>
-            </div>
-          </>
-        )}
-      </Card>
 
       {/* Customer Detail Drawer */}
       {detail && <CustomerDrawer detail={detail} onClose={()=>setDetail(null)} />}
