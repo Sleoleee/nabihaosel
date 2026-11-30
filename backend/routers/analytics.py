@@ -1387,3 +1387,63 @@ def customer_months(code: str = Query(...), year: int = Query(...)):
     yl = sorted({y for (y, _) in mmap} | {int(year)})
     return {"code": code, "year": int(year), "timeline": timeline,
             "matrix": matrix, "month_totals": month_totals, "years_available": yl}
+
+
+@router.get("/category-month-matrix")
+def category_month_matrix(year: Optional[int] = Query(None), channels: Optional[str] = Query(None),
+                          status: Optional[str] = Query(None), tier: Optional[str] = Query(None),
+                          search: Optional[str] = Query(None), holders: Optional[str] = Query(None),
+                          core_only: bool = Query(False)):
+    """Matriks revenue kategori x bulan untuk SEMUA customer yang lolos filter
+    (status recency, tier, nama, cakupan pemegang). Kategori = kolom Kategori resmi."""
+    db = get_client()
+    yl = sorted({int(r["tahun"]) for r in _fetch_all_rows("agg_category_month", "tahun") if r.get("tahun")})
+    if not year:
+        year = yl[-1] if yl else 2026
+    chs = _csv(channels)
+
+    # --- pilih customer (aturan sama dgn customer-list) ---
+    dc = _fetch_all_rows("dim_customer",
+        "customer_code,customer_name,tier,days_since_last_order,salesperson_utama,salesperson_history")
+    hset = {h.strip().lower() for h in (holders or "").split(",") if h.strip()} or None
+    q = (search or "").strip().lower()
+    codes = set()
+    for c in dc:
+        st = status_recency(c.get("days_since_last_order"))
+        if status and status != "all":
+            if status == "Perhatian":
+                if st not in ("Tidak Aktif", "Hilang"): continue
+            elif st != status: continue
+        if tier and tier != "all" and c.get("tier") != tier: continue
+        if q and q not in (c.get("customer_name") or "").lower(): continue
+        if hset is not None:
+            ever = {(c.get("salesperson_utama") or "").strip().lower()}
+            ever |= {(h.get("slp_name") or "").strip().lower() for h in (c.get("salesperson_history") or [])}
+            if not (ever & hset): continue
+        codes.add(c["customer_code"])
+
+    # --- agregasi kategori x bulan ---
+    kat_m = defaultdict(lambda: defaultdict(float)); kat_tot = defaultdict(float)
+    active = set()
+    i, step = 0, 1000
+    while True:
+        qq = (db.table("agg_customer_category_month").select("customer_code,kategori,bulan,channel,revenue")
+              .eq("tahun", int(year)))
+        if chs: qq = qq.in_("channel", chs)
+        d = qq.range(i, i + step - 1).execute().data or []
+        for r in d:
+            code = r["customer_code"]
+            if code not in codes: continue
+            k = r.get("kategori") or "Lainnya"
+            if core_only and not config.is_produk_inti(k): continue
+            rv = float(r.get("revenue") or 0)
+            kat_m[k][int(r["bulan"])] += rv; kat_tot[k] += rv
+            if rv > 0: active.add(code)
+        if len(d) < step: break
+        i += step
+    cats = sorted(kat_tot, key=lambda k: -kat_tot[k])
+    matrix = [{"kategori": k, "total": round(kat_tot[k]),
+               "months": [round(kat_m[k].get(mo, 0.0)) for mo in range(1, 13)]} for k in cats]
+    month_totals = [round(sum(kat_m[k].get(mo, 0.0) for k in cats)) for mo in range(1, 13)]
+    return {"year": int(year), "matrix": matrix, "month_totals": month_totals,
+            "n_customers_filter": len(codes), "n_customers_beli": len(active), "years_available": yl}

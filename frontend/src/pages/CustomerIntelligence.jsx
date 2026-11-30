@@ -11,7 +11,7 @@ import { useAuth } from '../context/Auth'
 import { scopeNames } from '../auth/access'
 import {
   getCustomerAnalytics, getCustomerLifecycle, getCustomerCohort, getCustomerListNew,
-  getCustomerBridge, getCustomerDetail, getCustomerGroups, getGroupMembers, getCustomerMonths,
+  getCustomerBridge, getCustomerDetail, getCustomerGroups, getGroupMembers, getCustomerMonths, getCategoryMonthMatrix,
 } from '../utils/api'
 
 // Palet warna SP dalam tone merah brand (+ abu utk Tanpa Pemegang).
@@ -127,6 +127,19 @@ export default function CustomerIntelligence() {
       channel: g.channels?.length===1?g.channels[0]:undefined }).then(setList).catch(()=>{})
   }, [g?.ready, tier, status, search, page, channels, holders])
   useEffect(()=>setPage(1),[tier,status,search])
+
+  // Matriks kategori x bulan untuk SEMUA customer yang lolos filter (status/tier/cari/akses/channel)
+  const [catYear, setCatYear] = useState(null)
+  const [coreOnly, setCoreOnly] = useState(false)
+  const [cmx, setCmx] = useState(null)
+  const [cmxLoading, setCmxLoading] = useState(true)
+  const matYear = g?.years?.length === 1 ? Number(g.years[0]) : catYear
+  useEffect(() => {
+    if (!g?.ready) return
+    setCmxLoading(true)
+    getCategoryMonthMatrix({ year: matYear || undefined, channels, status, tier, search: search || undefined, holders, core_only: coreOnly })
+      .then(r => { setCmx(r); if (!matYear) setCatYear(r.year) }).catch(()=>setCmx(null)).finally(()=>setCmxLoading(false))
+  }, [g?.ready, matYear, channels, status, tier, search, holders, coreOnly])
 
   if (!g) return null
   const kpi = an?.kpi
@@ -437,6 +450,48 @@ export default function CustomerIntelligence() {
         </Card>
       </div>
 
+      {/* Matriks revenue kategori x bulan — semua customer sesuai filter */}
+      <Card style={{ padding:16 }}>
+        <div style={{ display:'flex', justifyContent:'space-between', alignItems:'flex-start', gap:10, flexWrap:'wrap', marginBottom:6 }}>
+          <div style={{ minWidth:0 }}>
+            <div style={{ fontSize:13, fontWeight:600 }}>Revenue per kategori × bulan — semua customer</div>
+            <div style={{ fontSize:10.5, color:'#aaa' }}>Baris = kategori (urut total) · kolom = bulan · warna makin pekat = nominal makin besar. Ikut filter global, kartu status, tier & pencarian.</div>
+          </div>
+          <div style={{ display:'flex', gap:8, alignItems:'center', flexWrap:'wrap' }}>
+            <label style={{ display:'flex', alignItems:'center', gap:5, fontSize:12, color:'#555', cursor:'pointer' }}>
+              <input type="checkbox" checked={coreOnly} onChange={e=>setCoreOnly(e.target.checked)} /> Hanya produk inti
+            </label>
+            {!(g?.years?.length === 1) && (
+              <select value={matYear||''} onChange={e=>setCatYear(Number(e.target.value))} style={selStyle}>
+                {(cmx?.years_available||[]).map(y=><option key={y} value={y}>{y}</option>)}
+              </select>
+            )}
+            {cmx?.matrix?.length>0 && <button onClick={()=>{
+              const rows = cmx.matrix.map(r => ({ Kategori:r.kategori, ...Object.fromEntries(C_MONTHS.map((mo,i)=>[mo, r.months[i]])), Total:r.total }))
+              const cols = Object.keys(rows[0])
+              const csv = [cols.join(','), ...rows.map(r=>cols.map(k=>`"${r[k]??''}"`).join(','))].join('\n')
+              const url = URL.createObjectURL(new Blob([csv], {type:'text/csv'}))
+              const a = document.createElement('a'); a.href=url; a.download=`kategori_x_bulan_${cmx.year}.csv`; a.click(); URL.revokeObjectURL(url)
+            }} style={{ ...selStyle, fontWeight:600 }}>↓ CSV</button>}
+          </div>
+        </div>
+        {/* keterangan filter aktif */}
+        <div style={{ display:'flex', flexWrap:'wrap', gap:6, alignItems:'center', margin:'4px 0 10px', fontSize:11 }}>
+          <span style={{ color:'#888' }}>Filter aktif:</span>
+          {[
+            `Tahun ${cmx?.year ?? matYear ?? '—'}`,
+            ...(g?.channels?.length ? [`Channel ${g.channels.join(', ')}`] : []),
+            ...(status && status!=='all' ? [`Status ${status}`] : []),
+            ...(tier && tier!=='all' ? [String(tier).split(' — ')[0]] : []),
+            ...(search ? [`Cari "${search}"`] : []),
+            ...(holders ? [user?.scope==='self' ? 'Customer saya' : 'Customer tim saya'] : []),
+            ...(coreOnly ? ['Produk inti'] : []),
+          ].map((t,i)=><span key={i} style={{ background:'#f4f4f5', color:'#444', borderRadius:10, padding:'2px 8px' }}>{t}</span>)}
+          {cmx && <span style={{ color:'#888', marginLeft:4 }}>· {formatNumber(cmx.n_customers_beli)} customer bertransaksi dari {formatNumber(cmx.n_customers_filter)} yang lolos filter</span>}
+        </div>
+        {cmxLoading ? <Skeleton height={300}/> : <CategoryMatrix matrix={cmx?.matrix} monthTotals={cmx?.month_totals} dimMonths={g?.months} />}
+      </Card>
+
       {/* Baris 7 — Customer Perlu Perhatian */}
       <Card style={{ padding:16 }}>
         <div style={{ fontSize:13, fontWeight:600, marginBottom:8 }}>Customer Perlu Perhatian <span style={{fontSize:11,fontWeight:400,color:'#888'}}>· Tidak Aktif &amp; Hilang, urut revenue tertinggi</span></div>
@@ -470,6 +525,49 @@ export default function CustomerIntelligence() {
 }
 
 const C_MONTHS = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des']
+
+// Matriks kategori x bulan (dipakai panel utama). dimMonths = bulan terpilih di filter global (string '1'..'12').
+function CategoryMatrix({ matrix, monthTotals, dimMonths }) {
+  if (!matrix?.length) return <div style={{ color:'#999', fontSize:12, padding:'24px 0', textAlign:'center' }}>Tidak ada data untuk filter ini.</div>
+  const sel = new Set((dimMonths||[]).map(Number))
+  const faded = (mi) => sel.size > 0 && !sel.has(mi+1)
+  const maxCell = Math.max(1, ...matrix.flatMap(r => r.months))
+  const th = { position:'sticky', top:0, zIndex:2, background:'#f4f4f5', padding:'7px 8px', fontSize:10.5, fontWeight:700, color:'#666', textAlign:'right', whiteSpace:'nowrap' }
+  const nameCol = { position:'sticky', left:0, zIndex:1, background:'#fff', padding:'6px 10px', fontSize:11.5, whiteSpace:'nowrap', maxWidth:220, overflow:'hidden', textOverflow:'ellipsis', borderRight:'1px solid #eee' }
+  const cell = { padding:'6px 8px', fontSize:11.5, textAlign:'right', fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap' }
+  const grand = (monthTotals||[]).reduce((a,b)=>a+b,0)
+  return (
+    <div style={{ overflow:'auto', maxHeight:520, border:'1px solid #eee', borderRadius:10 }}>
+      <table style={{ borderCollapse:'separate', borderSpacing:0, width:'100%' }}>
+        <thead><tr>
+          <th style={{ ...th, left:0, zIndex:3, textAlign:'left' }}>Kategori</th>
+          {C_MONTHS.map((mo,i)=><th key={i} style={{ ...th, opacity:faded(i)?0.35:1 }}>{mo}</th>)}
+          <th style={{ ...th, color:'#d31137' }}>Total</th>
+        </tr></thead>
+        <tbody>
+          {matrix.map((r,ri)=>(
+            <tr key={ri}>
+              <td style={{ ...nameCol, borderTop:'1px solid #f5f5f5' }} title={r.kategori}>{r.kategori}</td>
+              {r.months.map((v,mi)=>{
+                const a = v>0 ? 0.06 + 0.5*(v/maxCell) : 0
+                return <td key={mi} title={v>0?formatRupiah(v):'0'} style={{ ...cell, borderTop:'1px solid #f5f5f5', opacity:faded(mi)?0.3:1,
+                  background: v>0?`rgba(211,17,55,${a})`:'transparent', color: v>0?'#222':'#ddd' }}>{v>0?formatRupiahShort(v):'–'}</td>
+              })}
+              <td style={{ ...cell, borderTop:'1px solid #f5f5f5', fontWeight:700, background:'#fafafa' }} title={formatRupiah(r.total)}>{formatRupiahShort(r.total)}</td>
+            </tr>
+          ))}
+        </tbody>
+        <tfoot><tr>
+          <td style={{ position:'sticky', left:0, bottom:0, zIndex:3, background:'#1a1a1a', color:'#fff', padding:'7px 10px', fontSize:11, fontWeight:700 }}>Total / bulan</td>
+          {(monthTotals||[]).map((v,i)=>(
+            <td key={i} title={formatRupiah(v)} style={{ position:'sticky', bottom:0, background:'#1a1a1a', color:'#fff', padding:'7px 8px', fontSize:11, fontWeight:600, textAlign:'right', fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap', opacity:faded(i)?0.45:1 }}>{v>0?formatRupiahShort(v):'–'}</td>
+          ))}
+          <td title={formatRupiah(grand)} style={{ position:'sticky', bottom:0, background:'#d31137', color:'#fff', padding:'7px 8px', fontSize:11, fontWeight:700, textAlign:'right', whiteSpace:'nowrap' }}>{formatRupiahShort(grand)}</td>
+        </tr></tfoot>
+      </table>
+    </div>
+  )
+}
 
 function CustomerDrawer({ detail, onClose }) {
   const c = detail?.customer
