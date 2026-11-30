@@ -151,6 +151,81 @@ export default function CustomerIntelligence() {
     getCustomerAction({ years, channels, status, tier, search: search || undefined, holders })
       .then(setAct).catch(()=>setAct(null)).finally(()=>setActLoading(false))
   }, [g?.ready, years, channels, status, tier, search, holders])
+  // ---------- Download Daftar Customer: Excel lengkap (multi-sheet) & CSV ringkas ----------
+  const [exp, setExp] = useState('')   // pesan progres
+  const exportCustomers = async (kind) => {
+    if (exp) return
+    const base = { mode: groupMode, years, channels, status, tier, search: search || undefined, holders,
+                   ritme: ritmeSel?.ritme, kondisi: ritmeSel?.kondisi }
+    const tag = [groupMode, years || 'terbaru', spvSel && spvSel.replace(/\s+/g,'-'), spSel && spSel.replace(/\s+/g,'-'),
+                 status!=='all' && status, tier!=='all' && String(tier).split(' — ')[0].replace(/\s+/g,''),
+                 ritmeSel?.kondisi].filter(Boolean).join('_')
+    const fetchAll = async (part, label) => {
+      let page = 1, rows = [], total = 0
+      do {
+        setExp(`Mengambil ${label}${total?` (${rows.length}/${total})`:''}…`)
+        const r = await getCustomerExport({ ...base, part, page, size: 8000 })
+        rows = rows.concat(r.rows || []); total = r.total || 0; page += 1
+      } while (rows.length < total)
+      return rows
+    }
+    try {
+      const summary = await fetchAll('summary', 'ringkasan customer')
+      if (!summary.length) { setExp('Tidak ada customer sesuai filter.'); setTimeout(()=>setExp(''), 3000); return }
+      if (kind === 'csv') {
+        const cols = Object.keys(summary[0])
+        const esc = (v) => `"${String(v ?? '').replace(/"/g,'""')}"`
+        const csv = '﻿' + [cols.map(esc).join(','), ...summary.map(r=>cols.map(k=>esc(r[k])).join(','))].join('\n')
+        const url = URL.createObjectURL(new Blob([csv], { type:'text/csv;charset=utf-8' }))
+        const el = document.createElement('a'); el.href = url; el.download = `customer_ringkas_${tag}.csv`; el.click(); URL.revokeObjectURL(url)
+        setExp(''); return
+      }
+      const monthly = await fetchAll('monthly', 'revenue bulanan per SP')
+      const category = await fetchAll('category', 'kategori × bulan')
+      const members = groupMode === 'group' ? await fetchAll('group', 'anggota group') : []
+      setExp('Menyusun file Excel…')
+      const XLSX = await import('xlsx')
+      const wb = XLSX.utils.book_new()
+      const sheet = (rows, name, widths) => {
+        const ws = XLSX.utils.json_to_sheet(rows.length ? rows : [{ Keterangan: 'Tidak ada data' }])
+        const cols = Object.keys(rows[0] || { Keterangan: '' })
+        ws['!cols'] = cols.map(c => ({ wch: widths?.[c] || Math.min(40, Math.max(10, c.length + 2)) }))
+        if (ws['!ref']) ws['!autofilter'] = { ref: ws['!ref'] }
+        XLSX.utils.book_append_sheet(wb, ws, name)
+      }
+      const W = { 'Nama Customer':34, 'Group':26, 'Riwayat Pemegang':48, 'Kategori':24, 'Item Favorit':28, 'Kategori Favorit':20, 'Salesperson Saat Ini':18, 'SP Pemegang Bulan Itu':20 }
+      if (groupMode === 'group') {
+        sheet(groupRows.map(e => ({ Group: e.label, Salesperson: e.salesperson, Outlet: e.n_customers, 'Revenue Periode': e.revenue,
+                                    'Share %': e.share, 'YoY %': e.growth_yoy, 'Outlet Tidak Aktif': e.nonaktif || 0 })), 'Group', W)
+        sheet(members, 'Anggota Group', W)
+      }
+      sheet(summary, 'Ringkasan', W)
+      sheet(monthly, 'Revenue Bulanan', W)
+      sheet(category, 'Kategori x Bulan', W)
+      const info = [
+        ['Dibuat', new Date().toLocaleString('id-ID')],
+        ['Mode', groupMode === 'group' ? 'Group (hanya anggota group)' : 'Individu'],
+        ['Tahun (sheet Revenue Bulanan & Kategori x Bulan)', years || 'tahun terbaru'],
+        ['Channel', g?.channels?.join(', ') || 'Semua'],
+        ['SPV', spvSel || 'Semua'], ['Salesperson', spSel || 'Semua'],
+        ['Status', status], ['Tier', tier], ['Cari', search || '-'],
+        ['Kondisi ritme', ritmeSel?.kondisi || '-'],
+        ['Login', `${user?.name || ''} (${user?.roleLabel || ''})`],
+        [],
+        ['Definisi', ''],
+        ['Revenue', 'SUM(New_Row_Total)'],
+        ['Ritme Beli Normal', 'median jeda hari antar hari beli'],
+        ['Kondisi Ritme', 'sesuai / telat (>2x ritme, min 14 hari) / baru1x / hilang (>6 bln)'],
+        ['SP Pemegang Bulan Itu', 'pemegang Kode C customer pada tanggal 15 bulan itu (Tanpa Pemegang bila belum dipetakan)'],
+        ['Filter SP/SPV', 'customer yang PERNAH dipegang SP tsb'],
+      ]
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(info), 'Keterangan')
+      XLSX.writeFile(wb, `customer_lengkap_${tag}.xlsx`)
+      setExp('')
+    } catch (e) {
+      console.error(e); setExp('Gagal membuat file. Coba lagi.'); setTimeout(()=>setExp(''), 4000)
+    }
+  }
   const openCustomer = (code) => { setDetail({loading:true}); getCustomerDetail(code).then(setDetail).catch(()=>setDetail(null)) }
   const pickRitme = (ritme, kondisi) => {
     setRitmeSel(cur => (cur && cur.ritme===ritme && cur.kondisi===kondisi) ? null : { ritme, kondisi })
@@ -294,12 +369,19 @@ export default function CustomerIntelligence() {
             <div style={{ fontSize:13, fontWeight:600 }}>Daftar Customer {groupMode==='group'?'— Group':'— Individu'}</div>
             <div style={{ fontSize:10.5, color:'#aaa' }}>{groupMode==='group'?'Hanya group induk: revenue semua outlet di bawah satu group dijumlahkan. Klik nama group untuk melihat anggotanya.':'Per customer (kode customer). Klik nama untuk detail.'}</div>
           </div>
+          <div style={{ display:'flex', gap:8, alignItems:'center', flexWrap:'wrap' }}>
+          {exp && <span style={{ fontSize:11.5, color:'#888' }}>{exp}</span>}
+          <button onClick={()=>exportCustomers('xlsx')} disabled={!!exp} title="Excel beberapa sheet: ringkasan (isi pop-up), revenue bulanan per SP, kategori × bulan"
+            style={{ ...selStyle, fontWeight:600, opacity:exp?0.5:1 }}>↓ Excel lengkap</button>
+          <button onClick={()=>exportCustomers('csv')} disabled={!!exp} title="Satu tabel ringkasan per customer"
+            style={{ ...selStyle, opacity:exp?0.5:1 }}>↓ CSV ringkas</button>
           <div style={{ display:'flex', border:'1px solid #e8e8e8', borderRadius:8, overflow:'hidden' }}>
             {[['individu','Individu'],['group','Group']].map(([m,l])=>(
               <button key={m} onClick={()=>setGroupMode(m)} style={{
                 padding:'6px 16px', fontSize:12.5, border:'none', cursor:'pointer', fontWeight:600,
                 background: groupMode===m?'#d31137':'#fff', color: groupMode===m?'#fff':'#666' }}>{l}</button>
             ))}
+          </div>
           </div>
         </div>
         {groupMode==='individu' && ritmeSel && (
