@@ -478,27 +478,55 @@ def customer_analytics(channels: Optional[str] = Query(None)):
 
 @router.get("/customer-lifecycle")
 def customer_lifecycle(years: Optional[str] = Query(None), channels: Optional[str] = Query(None)):
-    """Lifecycle flow bulanan (New/Repeat/Reactivated + Net) dari agg_customer_month."""
-    yrs = _csv(years); chs = _csv(channels)
-    rows = _fetch("agg_customer_month", "tahun,bulan,channel,customer_code,revenue,status_lifecycle",
-                  years=yrs or None, channels=chs)
-    by_m = defaultdict(lambda: {"new":set(),"repeat":set(),"react":set(),
-                                "rev_new":0.0,"rev_repeat":0.0,"rev_react":0.0})
+    """Potret status customer per bulan (saling lepas, bisa ditumpuk):
+    New = pembelian pertama sepanjang sejarah di bulan itu;
+    Aktif = beli terakhir <=2 bulan sebelum (bulan itu, -1, -2), bukan New;
+    Tidak Aktif = beli terakhir 3-5 bulan sebelumnya; Hilang = >=6 bulan sebelumnya.
+    Riwayat dihitung dari SEMUA tahun yang tersedia; bulan yang ditampilkan ikut filter tahun."""
+    yrs = {int(y) for y in _csv(years)}; chs = _csv(channels)
+    db = get_client(); rows, i, step = [], 0, 1000
+    while True:                                  # paging: semua tahun (>1000 baris)
+        q = db.table("agg_customer_month").select("tahun,bulan,channel,customer_code,revenue")
+        if chs: q = q.in_("channel", chs)
+        d = q.range(i, i + step - 1).execute().data or []
+        rows.extend(d)
+        if len(d) < step: break
+        i += step
+    idx = lambda y, m: y * 12 + (m - 1)
+    act = defaultdict(set)                     # customer -> set indeks bulan beli
+    rev_m = defaultdict(float)                 # indeks bulan -> revenue
     for r in rows:
-        key = (int(r["tahun"]), int(r["bulan"])); st = r.get("status_lifecycle") or "repeat"
-        code = r.get("customer_code"); rev = float(r.get("revenue") or 0)
-        m = by_m[key]
-        if st=="new": m["new"].add(code); m["rev_new"]+=rev
-        elif st=="reactivated": m["react"].add(code); m["rev_react"]+=rev
-        else: m["repeat"].add(code); m["rev_repeat"]+=rev
+        if float(r.get("revenue") or 0) <= 0:
+            continue
+        k = idx(int(r["tahun"]), int(r["bulan"]))
+        act[r["customer_code"]].add(k); rev_m[k] += float(r.get("revenue") or 0)
+    if not act:
+        return []
+    first = {c: min(v) for c, v in act.items()}
+    srt = {c: sorted(v) for c, v in act.items()}
+    lo, hi = min(first.values()), max(max(v) for v in act.values())
     MONTHS_ = ["Jan","Feb","Mar","Apr","Mei","Jun","Jul","Agu","Sep","Okt","Nov","Des"]
+    import bisect
     out = []
-    for (y,mo) in sorted(by_m):
-        m = by_m[(y,mo)]
-        out.append({"label":f"{MONTHS_[mo-1]} {str(y)[2:]}", "tahun":y, "bulan":mo,
-                    "New":len(m["new"]),"Repeat":len(m["repeat"]),"Reactivated":len(m["react"]),
-                    "net":len(m["new"])+len(m["repeat"])+len(m["react"]),
-                    "rev_new":round(m["rev_new"]),"rev_repeat":round(m["rev_repeat"]),"rev_react":round(m["rev_react"])})
+    for k in range(lo, hi + 1):
+        y, mo = divmod(k, 12); mo += 1
+        if yrs and y not in yrs:
+            continue
+        n_new = n_akt = n_ta = n_hil = 0
+        for c, f in first.items():
+            if f > k:
+                continue                       # belum jadi customer
+            if f == k:
+                n_new += 1; continue
+            lst = srt[c]; last = lst[bisect.bisect_right(lst, k) - 1]
+            g = k - last
+            if g <= 2: n_akt += 1
+            elif g <= 5: n_ta += 1
+            else: n_hil += 1
+        out.append({"label": f"{MONTHS_[mo-1]} {str(y)[2:]}", "tahun": y, "bulan": mo,
+                    "New": n_new, "Aktif": n_akt, "Tidak Aktif": n_ta, "Hilang": n_hil,
+                    "total": n_new + n_akt + n_ta + n_hil, "revenue": round(rev_m.get(k, 0.0)),
+                    "riwayat_bulan": k - lo})   # bulan sejak data mulai (utk tanda data awal)
     return out
 
 

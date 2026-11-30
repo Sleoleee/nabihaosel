@@ -356,25 +356,53 @@ export default function CustomerIntelligence() {
         </div>
       )}
 
-      {/* Baris 2 — Lifecycle Flow */}
+      {/* Baris 2 — Lifecycle Flow: potret status customer per bulan */}
       <Card style={{ padding:16 }}>
-        <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:8 }}>
+        <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:8, gap:8, flexWrap:'wrap' }}>
           <div><div style={{ fontSize:13, fontWeight:600 }}>Customer Lifecycle Flow</div>
-            <div style={{ fontSize:10.5, color:'#aaa' }}>Customer baru / repeat / reactivated per bulan · garis = total aktif</div></div>
-          <select style={selStyle} value={lifeMode} onChange={e=>setLifeMode(e.target.value)}><option value="count">Jumlah customer</option><option value="rev">Revenue</option></select>
+            <div style={{ fontSize:10.5, color:'#aaa' }}>Status seluruh customer di tiap akhir bulan · New = beli pertama kali bulan itu · Aktif = beli ≤3 bln terakhir · Tidak Aktif = 3–6 bln · Hilang = &gt;6 bln.</div></div>
+          <div style={{ display:'flex', border:'1px solid #e8e8e8', borderRadius:8, overflow:'hidden' }}>
+            {[['count','Jumlah'],['pct','Proporsi %']].map(([m,l])=>(
+              <button key={m} onClick={()=>setLifeMode(m)} style={{ padding:'5px 12px', fontSize:12, border:'none', cursor:'pointer', fontWeight:600,
+                background: lifeMode===m?'#d31137':'#fff', color: lifeMode===m?'#fff':'#666' }}>{l}</button>))}
+          </div>
         </div>
-        {heavyLoading ? <Skeleton height={220}/> : !life?.length ? <div style={{height:220,display:'flex',alignItems:'center',justifyContent:'center',color:'#888',fontSize:13}}>Tidak ada data untuk filter ini</div> : (
-          <ResponsiveContainer width="100%" height={240}>
-            <ComposedChart data={life.map(m=>({label:m.label,New:lifeMode==='rev'?m.rev_new:m.New,Repeat:lifeMode==='rev'?m.rev_repeat:m.Repeat,Reactivated:lifeMode==='rev'?m.rev_react:m.Reactivated,net:lifeMode==='rev'?(m.rev_new+m.rev_repeat+m.rev_react):m.net}))}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0"/>
-              <XAxis dataKey="label" tick={{fontSize:10,fill:'#888'}}/>
-              <YAxis tick={{fontSize:10,fill:'#888'}} tickFormatter={lifeMode==='rev'?formatRupiahShort:undefined} width={lifeMode==='rev'?54:36}/>
-              <Tooltip {...tt} formatter={lifeMode==='rev'?(v)=>formatRupiah(v):undefined}/><Legend wrapperStyle={{fontSize:11}}/>
-              <Bar dataKey="New" stackId="a" fill="#15803d"/><Bar dataKey="Repeat" stackId="a" fill="#9aa7ba"/><Bar dataKey="Reactivated" stackId="a" fill="#f59e0b"/>
-              <Line type="monotone" dataKey="net" name="Total aktif" stroke="#d31137" strokeWidth={2} dot={false}/>
-            </ComposedChart>
-          </ResponsiveContainer>
-        )}
+        {heavyLoading ? <Skeleton height={240}/> : !life?.length ? <div style={{height:240,display:'flex',alignItems:'center',justifyContent:'center',color:'#888',fontSize:13}}>Tidak ada data untuk filter ini</div> : (()=>{
+          const KEYS = [['New','#4a6fa5'],['Aktif','#22c55e'],['Tidak Aktif','#f59e0b'],['Hilang','#d31137']]
+          const data = life.map(m => {
+            const t = m.total || 1, o = { label:m.label, total:m.total, revenue:m.revenue, awal:(m.riwayat_bulan??99) < 6 }
+            KEYS.forEach(([k]) => { o[k] = lifeMode==='pct' ? Math.round((m[k]||0)/t*1000)/10 : (m[k]||0); o['_'+k] = m[k]||0 })
+            return o
+          })
+          const Tip = ({ active, payload }) => {
+            if (!active || !payload?.length) return null
+            const d = payload[0].payload
+            return (
+              <div style={{ background:'#1a1a1a', color:'#fff', borderRadius:8, padding:'8px 11px', fontSize:11.5, minWidth:190 }}>
+                <div style={{ fontWeight:700, marginBottom:4 }}>{d.label}</div>
+                {[...KEYS].reverse().map(([k,c])=>(
+                  <div key={k} style={{ display:'flex', justifyContent:'space-between', gap:12 }}>
+                    <span><span style={{ display:'inline-block', width:8, height:8, borderRadius:2, background:c, marginRight:6 }}/>{k}</span>
+                    <span>{formatNumber(d['_'+k])} · {Math.round(d['_'+k]/(d.total||1)*1000)/10}%</span>
+                  </div>))}
+                <div style={{ borderTop:'1px solid #444', marginTop:5, paddingTop:4, color:'#bbb' }}>Total {formatNumber(d.total)} customer · revenue {formatRupiahShort(d.revenue)}</div>
+                {d.awal && <div style={{ color:'#f5c26b', marginTop:3, fontSize:10.5 }}>Data baru mulai 2025: New masih tinggi & Hilang belum bisa muncul.</div>}
+              </div>
+            )
+          }
+          return (
+            <ResponsiveContainer width="100%" height={260}>
+              <BarChart data={data}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" vertical={false}/>
+                <XAxis dataKey="label" tick={{fontSize:10,fill:'#888'}}/>
+                <YAxis tick={{fontSize:10,fill:'#888'}} width={40} domain={lifeMode==='pct'?[0,100]:undefined} tickFormatter={lifeMode==='pct'?(v)=>`${v}%`:(v)=>formatNumber(v)}/>
+                <Tooltip content={<Tip/>} cursor={{fill:'rgba(0,0,0,0.04)'}}/>
+                <Legend wrapperStyle={{fontSize:11}}/>
+                {KEYS.map(([k,c])=><Bar key={k} dataKey={k} stackId="a" fill={c} />)}
+              </BarChart>
+            </ResponsiveContainer>
+          )
+        })()}
       </Card>
 
       {/* Baris 5 — Concentration + Reorder */}
