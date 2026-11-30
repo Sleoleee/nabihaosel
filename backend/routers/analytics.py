@@ -1463,14 +1463,17 @@ def _ritme(iv):
             else "2 Bulanan" if iv <= 60 else ">2 Bulan")
 
 def _kondisi_ritme(c):
-    """sesuai / telat (lewat ritme normal, <=180 hari) / hilang (>180 hari)."""
+    """sesuai / telat / hilang.
+    telat  = beli terakhir > max(2 x ritme, 14 hari) dan belum >180 hari (toleransi agar
+             customer ber-ritme sangat cepat tak langsung dicap telat; selaras Retensi Aktif).
+    hilang = beli terakhir > 180 hari."""
     d = c.get("days_since_last_order"); iv = c.get("interval_normal_hari")
     if d is None:
         return "hilang"
     d = float(d)
     if d > 180:
         return "hilang"
-    if iv and d > float(iv):
+    if iv and d > max(2 * float(iv), 14):
         return "telat"
     return "sesuai"
 
@@ -1508,7 +1511,8 @@ def customer_action(years: Optional[str] = Query(None), channels: Optional[str] 
     # customer yang lolos filter (aturan sama dgn tabel customer)
     dc = _fetch_all_rows("dim_customer",
         "customer_code,customer_name,tier,days_since_last_order,interval_normal_hari,jumlah_bills,"
-        "monetary,salesperson_utama,salesperson_history,channel_utama")
+        "monetary,salesperson_utama,salesperson_history,channel_utama,last_order_date")
+    data_cutoff = max((c.get("last_order_date") or "" for c in dc), default="") or None
     hset = {h.strip().lower() for h in (holders or "").split(",") if h.strip()} or None
     qs = (search or "").strip().lower()
     cust = []
@@ -1538,7 +1542,7 @@ def customer_action(years: Optional[str] = Query(None), channels: Optional[str] 
         kond = _kondisi_ritme(c)
         risiko = (kond != "sesuai") or (yoy is not None and yoy <= -10)
         alasan = []
-        if kond == "telat": alasan.append("telat dari ritme beli")
+        if kond == "telat": alasan.append("lewat 2x ritme beli")
         if kond == "hilang": alasan.append(">6 bln tak beli")
         if yoy is not None and yoy <= -10: alasan.append(f"turun {abs(yoy)}% YoY")
         key.append({"customer_code": code, "customer_name": c.get("customer_name") or code,
@@ -1573,7 +1577,7 @@ def customer_action(years: Optional[str] = Query(None), channels: Optional[str] 
     n_repeat = sum(v["sesuai"] + v["telat"] + v["hilang"] for v in ritme)
 
     return {
-        "year": cy, "years": ysel, "n_customers": len(cust), "n_buyers": n_buyers, "total_revenue": round(tot),
+        "year": cy, "years": ysel, "data_cutoff": data_cutoff, "n_customers": len(cust), "n_buyers": n_buyers, "total_revenue": round(tot),
         "key_customers": key, "top_share": top_share,
         "n_risk_key": len(risk_key), "risk_key_avg_bulan": round(sum(k["avg_bulan"] for k in risk_key)),
         "pareto80": {"n": n80, "pct_customer": round(n80 / n_buyers * 100, 1) if n_buyers else 0},

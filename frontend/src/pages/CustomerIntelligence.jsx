@@ -278,7 +278,7 @@ export default function CustomerIntelligence() {
         </div>
         {groupMode==='individu' && ritmeSel && (
           <div style={{ display:'flex', alignItems:'center', gap:8, background:'#fdecef', border:'1px solid #f5c2cd', borderRadius:8, padding:'6px 10px', marginBottom:10, fontSize:12 }}>
-            <span>Menampilkan customer ritme <b>{ritmeSel.ritme}</b> yang <b style={{color:'#d31137'}}>{ritmeSel.kondisi==='telat'?'telat dari ritme belinya':ritmeSel.kondisi==='hilang'?'sudah >6 bulan tak beli':'masih sesuai ritme'}</b></span>
+            <span>Menampilkan customer ritme <b>{ritmeSel.ritme}</b> yang <b style={{color:'#d31137'}}>{ritmeSel.kondisi==='telat'?'telat (>2× ritme, min. 14 hari)':ritmeSel.kondisi==='hilang'?'sudah >6 bulan tak beli':'masih sesuai ritme'}</b></span>
             <button onClick={()=>setRitmeSel(null)} style={{ marginLeft:'auto', border:'1px solid #e5a3b0', background:'#fff', borderRadius:6, padding:'2px 8px', cursor:'pointer', fontSize:11.5 }}>✕ Hapus filter</button>
           </div>
         )}
@@ -455,7 +455,7 @@ export default function CustomerIntelligence() {
                 ? <>Sebanyak <b style={{color:'#d31137'}}>{act.n_risk_key}</b> di antaranya berisiko (±{formatRupiahShort(act.risk_key_avg_bulan)}/bulan).</>
                 : <span style={{color:'#15803d'}}>Semuanya dalam kondisi aman.</span>}
             </div>
-            <div style={{ fontSize:11, color:'#888', marginBottom:10 }}>{formatNumber(act.pareto80.n)} customer ({act.pareto80.pct_customer}% dari yang bertransaksi) menyumbang 80% revenue. <b style={{color:'#555'}}>Aksi:</b> kunjungi & jaga yang bertanda merah.</div>
+            <div style={{ fontSize:11, color:'#888', marginBottom:10 }}>{formatNumber(act.pareto80.n)} customer ({act.pareto80.pct_customer}% dari yang bertransaksi) menyumbang 80% revenue. <b style={{color:'#555'}}>Aksi:</b> kunjungi & jaga yang bertanda merah.{act.data_cutoff && <> · "Beli terakhir" dihitung dari data per <b style={{color:'#555'}}>{fmtTgl(act.data_cutoff)}</b>; ritme = median jeda antar hari beli.</>}</div>
             <div style={{ overflowX:'auto' }}>
               <table style={{ width:'100%', borderCollapse:'collapse', fontSize:11.5 }}>
                 <thead><tr style={{ color:'#888', fontSize:10.5, borderBottom:'2px solid #f0f0f0' }}>
@@ -491,7 +491,7 @@ export default function CustomerIntelligence() {
                 ? <><b style={{color:'#d31137'}}>{formatNumber(act.n_telat)}</b> customer telat beli dari ritme normalnya (±{formatRupiahShort(act.risk_telat)}/bulan berisiko){act.ritme_terbanyak_telat?<>, terbanyak di ritme <b>{act.ritme_terbanyak_telat}</b></>:''}.</>
                 : <span style={{color:'#15803d'}}>Tidak ada customer yang telat dari ritme belinya.</span>}
             </div>
-            <div style={{ fontSize:11, color:'#888', marginBottom:10 }}>Ritme = jeda beli normal tiap customer. Telat = sudah lewat ritmenya tapi belum &gt;6 bulan. <b style={{color:'#555'}}>Aksi:</b> klik batang merah untuk daftar telepon/kunjungan.</div>
+            <div style={{ fontSize:11, color:'#888', marginBottom:10 }}>Ritme = median jeda antar hari beli tiap customer. Telat = belum beli lebih dari 2× ritmenya (minimal 14 hari) tapi belum &gt;6 bulan.{act.data_cutoff && <> Data per <b style={{color:'#555'}}>{fmtTgl(act.data_cutoff)}</b>.</>} <b style={{color:'#555'}}>Aksi:</b> klik batang merah untuk daftar telepon/kunjungan.</div>
             <ResponsiveContainer width="100%" height={210}>
               <BarChart data={act.ritme} margin={{ top:4, right:6, left:0, bottom:0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" vertical={false}/>
@@ -595,6 +595,7 @@ export default function CustomerIntelligence() {
 }
 
 const C_MONTHS = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des']
+function fmtTgl(iso){ if(!iso) return ''; const [y,m,d]=String(iso).slice(0,10).split('-'); return `${Number(d)} ${C_MONTHS[Number(m)-1]} ${y}` }
 
 // Matriks kategori x bulan (dipakai panel utama). dimMonths = bulan terpilih di filter global (string '1'..'12').
 function CategoryMatrix({ matrix, monthTotals, dimMonths }) {
