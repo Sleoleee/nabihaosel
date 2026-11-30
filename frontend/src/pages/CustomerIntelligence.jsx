@@ -133,7 +133,7 @@ export default function CustomerIntelligence() {
   const newCust = (life||[]).reduce((s,m)=>s+m.New,0)
   // tier_dist sudah urut Tier 1 -> 13 dari backend
   const tierData = (an?.tier_dist||[]).filter(t=>t.count>0)
-    .map(t=>({ tier:String(t.tier).split(' — ')[0], range:tierRange(t.tier), count:t.count, revenue:t.revenue, pctRev:t.pctRev }))
+    .map(t=>({ full:t.tier, tier:String(t.tier).split(' — ')[0], range:tierRange(t.tier), count:t.count, revenue:t.revenue, pctRev:t.pctRev }))
   const statusData = an?.status_dist || []
   const selStyle = { border:'1px solid #ddd', borderRadius:6, padding:'5px 8px', fontSize:12, background:'#fff', cursor:'pointer' }
 
@@ -143,9 +143,6 @@ export default function CustomerIntelligence() {
 
   const kpiCards = kpi ? [
     { t:'TOTAL CUSTOMER', v:formatNumber(kpi.total_customers) },
-    { t:'AKTIF', v:formatNumber(kpi.aktif), accent:'#22c55e', sub:'beli ≤3 bulan terakhir' },
-    { t:'TIDAK AKTIF', v:formatNumber(kpi.tidak_aktif), accent:'#f59e0b', sub:'beli 3–6 bulan lalu' },
-    { t:'HILANG', v:formatNumber(kpi.hilang), accent:'#d31137', sub:'>6 bulan tak beli' },
     { t:'AVG REVENUE / CUSTOMER', v:formatRupiahShort(kpi.avg_rev_per_customer) },
     { t:'NET CUSTOMER GROWTH', v: bridge?`${bridge.net_growth.net>=0?'+':''}${formatNumber(bridge.net_growth.net)}`:'—',
       accent: bridge && bridge.net_growth.net<0?'#d31137':'#15803d',
@@ -163,15 +160,72 @@ export default function CustomerIntelligence() {
         <input placeholder="🔍 cari customer" value={search} onChange={e=>setSearch(e.target.value)} style={{...selStyle,width:160}}/>
       </div>
 
-      {/* Baris 1 — KPI 6 */}
-      <div style={{ display:'grid', gridTemplateColumns:'repeat(6,1fr)', gap:10 }}>
-        {loading||!kpi ? [1,2,3,4,5,6].map(i=><SkeletonCard key={i} style={{height:88}}/>) : kpiCards.map((c,i)=>(
+      {/* Baris 1 — KPI */}
+      <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:10 }}>
+        {loading||!kpi ? [1,2,3].map(i=><SkeletonCard key={i} style={{height:88}}/>) : kpiCards.map((c,i)=>(
           <div key={i} style={{ background:'#fff', borderRadius:10, padding:14, minHeight:88, boxShadow:'0 1px 4px rgba(0,0,0,0.07)', border:'1px solid #f0f0f0', borderTop:c.accent?`3px solid ${c.accent}`:'1px solid #f0f0f0', display:'flex', flexDirection:'column', justifyContent:'space-between', gap:4 }}>
             <div style={{ fontSize:10, color:'#888', fontWeight:600 }}>{c.t}</div>
             <div style={{ fontSize:18, fontWeight:700, color:c.accent||'#1a1a1a' }}>{c.v}</div>
             <div style={{ fontSize:10, color:'#999' }}>{c.sub||' '}</div>
           </div>
         ))}
+      </div>
+
+      {/* Klasifikasi Status + Customer Tier (tinggi sama) — klik untuk memfilter tabel */}
+      <div style={{ display:'grid', gridTemplateColumns:'minmax(0,5fr) minmax(0,8fr)', gap:12, alignItems:'stretch' }}>
+        <Card style={{ padding:16, display:'flex', flexDirection:'column' }}>
+          <div style={{ fontSize:13, fontWeight:600 }}>Klasifikasi Status</div>
+          <div style={{ fontSize:10.5, color:'#aaa', margin:'2px 0 12px' }}>Klik untuk memfilter tabel customer · klik lagi untuk reset. Aktif ≤3 bln · Tidak Aktif 3–6 bln · Hilang &gt;6 bln.</div>
+          {loading ? <Skeleton height={300}/> : !statusData.length ? <div style={{color:'#888',fontSize:13}}>Tidak ada data untuk filter ini</div> : (
+            <div style={{ display:'flex', flexDirection:'column', gap:10, flex:1 }}>
+              {statusData.map(s => { const col=STATUS_COL[s.status]||'#999'; const on = status===s.status
+                return (
+                  <button key={s.status} onClick={()=>{ setStatus(on?'all':s.status); setGroupMode('individu') }}
+                    style={{ flex:1, textAlign:'left', cursor:'pointer', borderRadius:10, padding:'12px 14px',
+                      border: on?`2px solid ${col}`:'1px solid #eee', background: on?`${col}12`:'#fff',
+                      display:'flex', flexDirection:'column', justifyContent:'center', gap:2, font:'inherit' }}>
+                    <span style={{ fontSize:12, fontWeight:700, color:col }}>{s.status}{on?' ✓':''}</span>
+                    <span style={{ fontSize:22, fontWeight:700, color:'#1a1a1a' }}>{formatNumber(s.count)}</span>
+                    <span style={{ fontSize:11, color:'#777' }}>{s.pct}% customer · {formatRupiahShort(s.revenue)}</span>
+                    <span style={{ height:6, background:'#f1f1f2', borderRadius:3, marginTop:6, display:'block' }}>
+                      <span style={{ display:'block', height:6, width:`${s.pct}%`, background:col, borderRadius:3 }}/>
+                    </span>
+                  </button>
+                )})}
+            </div>
+          )}
+        </Card>
+        <Card style={{ padding:16 }}>
+          <div style={{ fontSize:13, fontWeight:600 }}>Customer Tier Distribution</div>
+          <div style={{ fontSize:10.5, color:'#aaa', margin:'2px 0 10px' }}>Tier dari rata-rata belanja per bulan aktif · klik baris untuk memfilter tabel.</div>
+          {loading ? <Skeleton height={300}/> : !tierData.length ? <div style={{color:'#888',fontSize:13}}>Tidak ada data untuk filter ini</div> : (()=>{
+            const mx = Math.max(...tierData.map(t=>t.count),1)
+            return (
+              <table style={{ width:'100%', borderCollapse:'collapse', fontSize:11.5 }}>
+                <thead><tr style={{ color:'#888', fontSize:10.5 }}>
+                  <th style={{ textAlign:'left', padding:'4px 6px', fontWeight:600 }}>Tier</th>
+                  <th style={{ textAlign:'left', padding:'4px 6px', fontWeight:600 }}>Avg belanja / bln aktif</th>
+                  <th style={{ textAlign:'left', padding:'4px 6px', fontWeight:600, width:'36%' }}>Customer</th>
+                  <th style={{ textAlign:'right', padding:'4px 6px', fontWeight:600 }}>Cust</th>
+                  <th style={{ textAlign:'right', padding:'4px 6px', fontWeight:600 }}>% Rev</th>
+                </tr></thead>
+                <tbody>
+                  {tierData.map((t,i)=>{ const on = tier===t.full
+                    return (
+                      <tr key={t.full} onClick={()=>{ setTier(on?'all':t.full); setGroupMode('individu') }}
+                        style={{ cursor:'pointer', background:on?'#fdecef':'transparent', borderBottom:'1px solid #f5f5f5' }}>
+                        <td style={{ padding:'5px 6px', fontWeight:700, whiteSpace:'nowrap', color:on?'#d31137':'#1a1a1a' }}>{t.tier}{on?' ✓':''}</td>
+                        <td style={{ padding:'5px 6px', color:'#555', whiteSpace:'nowrap' }}>{t.range||'—'}</td>
+                        <td style={{ padding:'5px 6px' }}><div style={{ height:10, borderRadius:2, width:`${Math.max(2,t.count/mx*100)}%`, background:TIER_COLORS[i]||'#ccc' }}/></td>
+                        <td style={{ padding:'5px 6px', textAlign:'right', fontVariantNumeric:'tabular-nums' }}>{formatNumber(t.count)}</td>
+                        <td style={{ padding:'5px 6px', textAlign:'right', color:'#888', fontVariantNumeric:'tabular-nums' }}>{t.pctRev}%</td>
+                      </tr>
+                    )})}
+                </tbody>
+              </table>
+            )
+          })()}
+        </Card>
       </div>
 
       {/* Daftar Customer — Individu / Group */}
@@ -323,51 +377,6 @@ export default function CustomerIntelligence() {
         )}
       </Card>
 
-      {/* Baris 3 — Revenue Bridge */}
-      <Card style={{ padding:16 }}>
-        <div style={{ fontSize:13, fontWeight:600, marginBottom:4 }}>Revenue Bridge</div>
-        <div style={{ fontSize:10.5, color:'#aaa', marginBottom:10 }}>Pertumbuhan revenue datang dari mana (periode lalu → periode ini).</div>
-        {heavyLoading || !bridge ? <Skeleton height={90}/> : (
-          <div style={{ display:'flex', alignItems:'stretch', gap:6, flexWrap:'wrap' }}>
-            {bridge.bridge.map((b,i)=>{
-              const pos = b.value>=0
-              const color = b.type==='base' ? '#1a1a1a' : b.type==='net' ? (pos?'#15803d':'#d31137') : '#15803d'
-              return (
-                <div key={i} style={{ display:'flex', alignItems:'center', gap:6 }}>
-                  <div style={{ minWidth:120, background:b.type==='base'?'#f4f4f5':pos?'#f0fdf4':'#fef2f4', border:`1px solid ${color}22`, borderRadius:8, padding:'8px 12px', textAlign:'center' }}>
-                    <div style={{ fontSize:10.5, color:'#888' }}>{b.label}</div>
-                    <div style={{ fontSize:14, fontWeight:700, color }}>{b.type!=='base'&&pos?'+':''}{formatRupiahShort(b.value)}</div>
-                  </div>
-                  {i<bridge.bridge.length-1 && <span style={{ color:'#ccc', fontSize:16 }}>→</span>}
-                </div>
-              )
-            })}
-          </div>
-        )}
-      </Card>
-
-      {/* Baris 4 — Cohort Retention Heatmap */}
-      <Card style={{ padding:16 }}>
-        <div style={{ fontSize:13, fontWeight:600, marginBottom:4 }}>Cohort Retention</div>
-        <div style={{ fontSize:10.5, color:'#aaa', marginBottom:8 }}>% customer masih aktif N bulan setelah akuisisi (12 cohort terbaru).</div>
-        {loading ? <Skeleton height={220}/> : !cohortMonths.length ? <div style={{color:'#888',fontSize:13}}>Tidak ada data</div> : (
-          <div style={{ overflowX:'auto' }}>
-            <table style={{ borderCollapse:'collapse', fontSize:10.5 }}>
-              <thead><tr><th style={{ padding:'3px 6px', color:'#888', textAlign:'left' }}>Cohort</th>{Array.from({length:12}).map((_,n)=><th key={n} style={{ padding:'3px 6px', color:'#888' }}>M{n}</th>)}</tr></thead>
-              <tbody>
-                {cohortMonths.map(cm=>(
-                  <tr key={cm}><td style={{ padding:'3px 6px', fontWeight:600, whiteSpace:'nowrap' }}>{cm}</td>
-                    {Array.from({length:12}).map((_,n)=>{ const c=cohortMap[`${cm}|${n}`]; return (
-                      <td key={n} style={{ padding:'3px 6px', textAlign:'center', background:c?heat(c.pct_retained):'transparent', color:c&&c.pct_retained>55?'#fff':'#333', minWidth:34 }}>{c?`${Math.round(c.pct_retained)}`:''}</td>
-                    )})}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Card>
-
       {/* Baris 5 — Concentration + Reorder */}
       <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:12 }}>
         <Card style={{ padding:16 }}>
@@ -394,44 +403,6 @@ export default function CustomerIntelligence() {
                 <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0"/>
                 <XAxis dataKey="k" tick={{fontSize:10,fill:'#888'}}/><YAxis tick={{fontSize:10,fill:'#888'}} width={30}/>
                 <Tooltip {...tt}/><Bar dataKey="v" name="customer" fill="#fc93a6" radius={[3,3,0,0]}/>
-              </BarChart>
-            </ResponsiveContainer>
-          )}
-        </Card>
-      </div>
-
-      {/* Baris 6 — Status (dulu) + Tier Distribution */}
-      <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:12 }}>
-        <Card style={{ padding:16 }}>
-          <div style={{ fontSize:13, fontWeight:600, marginBottom:4 }}>Klasifikasi Status</div>
-          <div style={{ fontSize:10.5, color:'#aaa', marginBottom:12 }}>Aktif (≤3 bln) · Tidak Aktif (3–6 bln) · Hilang (&gt;6 bln) — dari transaksi terakhir.</div>
-          {loading ? <Skeleton height={220}/> : !statusData.length ? <div style={{color:'#888',fontSize:13}}>Tidak ada data untuk filter ini</div> : (
-            <div style={{ display:'flex', flexDirection:'column', gap:14 }}>
-              {statusData.map(s => { const col=STATUS_COL[s.status]||'#999'; const maxc=Math.max(...statusData.map(x=>x.count),1)
-                return (
-                  <div key={s.status}>
-                    <div style={{ display:'flex', justifyContent:'space-between', fontSize:12.5, marginBottom:4 }}>
-                      <b style={{ color:col }}>{s.status}</b>
-                      <span style={{ color:'#666' }}>{formatNumber(s.count)} cust · {s.pct}% · {formatRupiahShort(s.revenue)}</span>
-                    </div>
-                    <div style={{ height:16, background:'#f4f4f5', borderRadius:5 }}>
-                      <div style={{ height:16, width:`${s.count/maxc*100}%`, background:col, borderRadius:5 }}/>
-                    </div>
-                  </div>
-                )})}
-            </div>
-          )}
-        </Card>
-        <Card style={{ padding:16 }}>
-          <div style={{ fontSize:13, fontWeight:600, marginBottom:6 }}>Customer Tier Distribution <span style={{fontSize:10.5,fontWeight:400,color:'#aaa'}}>· Tier 1 → 13</span></div>
-          {loading ? <Skeleton height={260}/> : !tierData.length ? <div style={{color:'#888',fontSize:13}}>Tidak ada data untuk filter ini</div> : (
-            <ResponsiveContainer width="100%" height={Math.max(260,tierData.length*22)}>
-              <BarChart data={[...tierData].reverse()} layout="vertical" margin={{left:6,right:40}}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0"/>
-                <XAxis type="number" tick={{fontSize:10,fill:'#888'}}/>
-                <YAxis type="category" dataKey="tier" width={44} tick={{fontSize:10,fill:'#666'}}/>
-                <Tooltip {...tt} formatter={(v,n,p)=>[`${p.payload.count} cust · ${p.payload.pctRev}% revenue`,p.payload.tier]}/>
-                <Bar dataKey="count" radius={[0,3,3,0]}>{[...tierData].reverse().map((t,i)=><Cell key={i} fill={TIER_COLORS[tierData.length-1-i]||'#ccc'}/>)}</Bar>
               </BarChart>
             </ResponsiveContainer>
           )}
