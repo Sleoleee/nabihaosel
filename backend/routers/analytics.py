@@ -30,6 +30,39 @@ def _fetch(table, cols, years=None, channels=None, months=None):
     return q.execute().data or []
 
 
+def _holder_codes(holders):
+    """Set kode customer yang PERNAH dipegang salah satu SP di 'holders' (csv nama SP),
+    via salesperson_utama + salesperson_history. None = tanpa batasan."""
+    hset = {h.strip().lower() for h in (holders or "").split(",") if h.strip()}
+    if not hset:
+        return None
+    out = set()
+    for c in _fetch_all_rows("dim_customer", "customer_code,salesperson_utama,salesperson_history"):
+        ever = {(c.get("salesperson_utama") or "").strip().lower()}
+        ever |= {(h.get("slp_name") or "").strip().lower() for h in (c.get("salesperson_history") or [])}
+        if ever & hset:
+            out.add(c["customer_code"])
+    return out
+
+
+@router.get("/customer-filter-options")
+def customer_filter_options():
+    """Opsi filter SPV & SP untuk Customer Dashboard, dari tabel mapping.
+    Tim SPV = semua SP yang pernah memegang Kode C yang pernah dibawahi SPV itu."""
+    c_spv = defaultdict(set); c_sp = defaultdict(set)
+    for r in _fetch_all_rows("map_c_spv", "kode_c,spv"):
+        if r.get("spv"): c_spv[r["kode_c"]].add(r["spv"])
+    for r in _fetch_all_rows("map_c_salesperson", "kode_c,slp_name"):
+        if r.get("slp_name"): c_sp[r["kode_c"]].add(r["slp_name"])
+    team = defaultdict(set)
+    for kc, spvs in c_spv.items():
+        for v in spvs:
+            team[v] |= c_sp.get(kc, set())
+    sps = sorted({n for v in c_sp.values() for n in v}, key=str.lower)
+    return {"spvs": [{"spv": k, "members": sorted(v, key=str.lower)} for k, v in sorted(team.items())],
+            "sps": sps}
+
+
 @router.get("/filters")
 def filters():
     """Daftar tahun & channel yang tersedia untuk filter global."""
@@ -404,7 +437,7 @@ def product_penetration(channels: Optional[str] = Query(None), core_only: bool =
     return {"tiers":[t.split(" — ")[0] for t in tiers], "kategori":kat_list, "cells":cells}
 
 @router.get("/customer-analytics")
-def customer_analytics(channels: Optional[str] = Query(None)):
+def customer_analytics(channels: Optional[str] = Query(None), holders: Optional[str] = Query(None)):
     """KPI, tier, RFM bubble, segmen, konsentrasi, reorder — dari dim_customer (lifetime).
     Filter channel via channel_utama. (RFM/tier bersifat lifetime, tak difilter tahun.)"""
     chs = _csv(channels)
@@ -413,6 +446,9 @@ def customer_analytics(channels: Optional[str] = Query(None)):
         "recency_ratio,frequency,tier,segmen_rfm,status,channel_utama,jumlah_bills,revenue_at_risk")
     if chs:
         dc = [c for c in dc if c.get("channel_utama") in chs]
+    hc = _holder_codes(holders)
+    if hc is not None:
+        dc = [c for c in dc if c["customer_code"] in hc]
     n = len(dc)
     total_rev = sum(float(c.get("total_revenue") or 0) for c in dc)
     ints = [float(c["interval_normal_hari"]) for c in dc if c.get("interval_normal_hari")]
@@ -477,7 +513,8 @@ def customer_analytics(channels: Optional[str] = Query(None)):
 
 
 @router.get("/customer-lifecycle")
-def customer_lifecycle(years: Optional[str] = Query(None), channels: Optional[str] = Query(None)):
+def customer_lifecycle(years: Optional[str] = Query(None), channels: Optional[str] = Query(None),
+                       holders: Optional[str] = Query(None)):
     """Potret status customer per bulan (saling lepas, bisa ditumpuk):
     New = pembelian pertama sepanjang sejarah di bulan itu;
     Aktif = beli terakhir <=2 bulan sebelum (bulan itu, -1, -2), bukan New;
@@ -492,6 +529,9 @@ def customer_lifecycle(years: Optional[str] = Query(None), channels: Optional[st
         rows.extend(d)
         if len(d) < step: break
         i += step
+    hc = _holder_codes(holders)
+    if hc is not None:
+        rows = [r for r in rows if r.get("customer_code") in hc]
     idx = lambda y, m: y * 12 + (m - 1)
     act = defaultdict(set)                     # customer -> set indeks bulan beli
     rev_m = defaultdict(float)                 # indeks bulan -> revenue
@@ -684,7 +724,8 @@ def customer_detail(code: str = Query(...)):
 
 
 @router.get("/customer-bridge")
-def customer_bridge(years: Optional[str] = Query(None), channels: Optional[str] = Query(None)):
+def customer_bridge(years: Optional[str] = Query(None), channels: Optional[str] = Query(None),
+                    holders: Optional[str] = Query(None)):
     """Revenue Bridge (waterfall) + Net Customer Growth (New - Lost)."""
     yrs = [int(y) for y in _csv(years)]
     if not yrs:
@@ -693,6 +734,9 @@ def customer_bridge(years: Optional[str] = Query(None), channels: Optional[str] 
     chs = _csv(channels)
     rows = _fetch("agg_customer_month", "tahun,bulan,channel,customer_code,revenue,status_lifecycle",
                   years=[str(y) for y in sorted(selset|prev)], channels=chs)
+    hc = _holder_codes(holders)
+    if hc is not None:
+        rows = [r for r in rows if r.get("customer_code") in hc]
     cur_total=prev_total=new_rev=react_rev=0.0
     cur_cust=set(); prev_cust=set(); new_cust=set()
     for r in rows:
@@ -996,7 +1040,8 @@ def territory_meta():
 @router.get("/customer-groups")
 def customer_groups(mode: str = Query("group"),
                     years: Optional[str] = Query(None),
-                    channels: Optional[str] = Query(None)):
+                    channels: Optional[str] = Query(None),
+                    holders: Optional[str] = Query(None)):
     """Ranking entitas customer: mode 'group' (grouped->group induk, tak ber-group tampil per nama)
     atau 'individu' (semua per customer). Hanya metrik yang bisa dijumlah (revenue, bills, customer,
     overdue, revenue_at_risk, growth). RFM/Tier tetap urusan mode individu di panel lain."""
@@ -1016,6 +1061,10 @@ def customer_groups(mode: str = Query("group"),
                           years=fetch_years)
     if chs:
         acm = [r for r in acm if r.get("channel") in chs]
+    hc = _holder_codes(holders)
+    if hc is not None:                      # hanya outlet yang pernah dipegang SP terpilih
+        acm = [r for r in acm if r.get("customer_code") in hc]
+        dc = {k: v for k, v in dc.items() if k in hc}
 
     def entity_of(code):
         g = gmap.get(code)
@@ -1582,5 +1631,141 @@ def customer_action(years: Optional[str] = Query(None), channels: Optional[str] 
         "n_risk_key": len(risk_key), "risk_key_avg_bulan": round(sum(k["avg_bulan"] for k in risk_key)),
         "pareto80": {"n": n80, "pct_customer": round(n80 / n_buyers * 100, 1) if n_buyers else 0},
         "kondisi": kondisi, "n_telat": n_telat, "risk_telat": round(risk_telat),
-        "baru_3bln": baru_3bln, "telat_top": telat[:top], "n_telat_list": len(telat),
+        "baru_3bln": baru_3bln, "telat_top": telat[:30], "n_telat_list": len(telat),
     }
+
+
+@router.get("/customer-export")
+def customer_export(part: str = Query("summary"), mode: str = Query("individu"),
+                    years: Optional[str] = Query(None), channels: Optional[str] = Query(None),
+                    status: Optional[str] = Query(None), tier: Optional[str] = Query(None),
+                    search: Optional[str] = Query(None), holders: Optional[str] = Query(None),
+                    ritme: Optional[str] = Query(None), kondisi: Optional[str] = Query(None),
+                    page: int = Query(1), size: int = Query(8000)):
+    """Data export Daftar Customer (dirakit jadi Excel di browser; dipecah per 'part' & halaman
+    agar tiap respons kecil). part: summary | monthly | category | group.
+    Aturan pilih customer sama dgn tabel (status, tier, cari, cakupan pemegang, ritme/kondisi).
+    mode=group -> hanya customer anggota group (cari = nama group atau nama customer)."""
+    db = get_client(); chs = _csv(channels)
+    yl = sorted({int(r["tahun"]) for r in _fetch_all_rows("agg_category_month", "tahun") if r.get("tahun")})
+    ysel = [int(y) for y in _csv(years)] or ([yl[-1]] if yl else [2026])
+    gmap = settings_store.get_customer_group_map() if mode == "group" else {}
+
+    dc = _fetch_all_rows("dim_customer",
+        "customer_code,customer_name,channel_utama,kode_c,salesperson_utama,salesperson_history,tier,status,"
+        "total_revenue,avg_spending_per_month_active,jumlah_bills,jumlah_bulan_aktif,first_order_date,last_order_date,"
+        "days_since_last_order,interval_normal_hari,segmen_rfm,revenue_at_risk,kategori_favorit,item_favorit,"
+        "item_favorit_desc,sub_item_favorit,province_name")
+    hset = {h.strip().lower() for h in (holders or "").split(",") if h.strip()} or None
+    qs = (search or "").strip().lower()
+    pick = {}
+    for c in dc:
+        st = status_recency(c.get("days_since_last_order"))
+        if status and status != "all":
+            if status == "Perhatian":
+                if st not in ("Tidak Aktif", "Hilang"): continue
+            elif st != status: continue
+        if tier and tier != "all" and c.get("tier") != tier: continue
+        grp = gmap.get(c["customer_code"]) if mode == "group" else None
+        if mode == "group" and not grp: continue
+        if qs and qs not in (c.get("customer_name") or "").lower() and qs not in (grp or "").lower(): continue
+        if hset is not None:
+            ever = {(c.get("salesperson_utama") or "").strip().lower()}
+            ever |= {(h.get("slp_name") or "").strip().lower() for h in (c.get("salesperson_history") or [])}
+            if not (ever & hset): continue
+        if ritme and _ritme(c.get("interval_normal_hari")) != ritme: continue
+        if kondisi and _kondisi_ritme(c) != kondisi: continue
+        c["_status"] = st; c["_group"] = grp; pick[c["customer_code"]] = c
+    codes = set(pick)
+
+    def _paged_rows(table, cols):
+        out, i, step = [], 0, 1000
+        while True:
+            q = db.table(table).select(cols).in_("tahun", ysel)
+            if chs: q = q.in_("channel", chs)
+            d = q.range(i, i + step - 1).execute().data or []
+            out.extend(r for r in d if r.get("customer_code") in codes)
+            if len(d) < step: break
+            i += step
+        return out
+
+    if part == "summary":
+        rows = []
+        for c in sorted(pick.values(), key=lambda x: -(float(x.get("total_revenue") or 0))):
+            hist = " | ".join(f'{h.get("slp_name")} ({str(h.get("dari") or "")[:10]} s/d {str(h.get("sampai"))[:10] if h.get("sampai") else "kini"})'
+                              for h in (c.get("salesperson_history") or []))
+            rows.append({
+                "Kode Customer": c["customer_code"], "Nama Customer": c.get("customer_name"),
+                **({"Group": c["_group"]} if mode == "group" else {}),
+                "Channel Utama": c.get("channel_utama"), "Kode C": c.get("kode_c"),
+                "Salesperson Saat Ini": c.get("salesperson_utama"), "Riwayat Pemegang": hist,
+                "Status": c["_status"], "Kondisi Ritme": _kondisi_ritme(c), "Tier": c.get("tier"),
+                "Segmen RFM": c.get("segmen_rfm"), "Total Revenue": round(float(c.get("total_revenue") or 0)),
+                "Avg Belanja / Bulan Aktif": round(float(c.get("avg_spending_per_month_active") or 0)),
+                "Bills": c.get("jumlah_bills"), "Bulan Aktif": c.get("jumlah_bulan_aktif"),
+                "Ritme Beli Normal (hari)": c.get("interval_normal_hari"),
+                "Hari Sejak Beli Terakhir": c.get("days_since_last_order"),
+                "Pertama Beli": c.get("first_order_date"), "Terakhir Beli": c.get("last_order_date"),
+                "Revenue at Risk": round(float(c.get("revenue_at_risk") or 0)),
+                "Kategori Favorit": c.get("kategori_favorit"),
+                "Item Favorit": c.get("sub_item_favorit") or c.get("item_favorit_desc") or c.get("item_favorit"),
+                "Provinsi": c.get("province_name"),
+            })
+        return {"part": part, "years": ysel, "total": len(rows), "rows": rows}
+
+    if part == "monthly":
+        # SP pemegang per bulan (resolusi mapping pada tgl 15)
+        mcust, mslp = {}, {}
+        for r in _fetch_all_rows("map_customer_c", "customer_code,kode_c,valid_from,valid_to"):
+            if r["customer_code"] in codes:
+                mcust.setdefault(r["customer_code"], []).append((r["valid_from"], r.get("valid_to"), r["kode_c"]))
+        for r in _fetch_all_rows("map_c_salesperson", "kode_c,slp_name,valid_from,valid_to"):
+            mslp.setdefault(r["kode_c"], []).append((r["valid_from"], r.get("valid_to"), r["slp_name"]))
+        def _pk(lst, ds):
+            for vf, vt, v in lst:
+                if ds >= vf and (vt is None or ds <= vt): return v
+            return None
+        agg = defaultdict(lambda: {"rev": 0.0, "bills": 0})
+        for r in _paged_rows("agg_customer_month", "customer_code,tahun,bulan,channel,revenue,bills"):
+            a = agg[(r["customer_code"], int(r["tahun"]), int(r["bulan"]))]
+            a["rev"] += float(r.get("revenue") or 0); a["bills"] += int(r.get("bills") or 0)
+        rows = []
+        for (code, y, mo) in sorted(agg, key=lambda k: (pick[k[0]].get("customer_name") or "", k[1], k[2])):
+            ds = f"{y:04d}-{mo:02d}-15"; kc = _pk(mcust.get(code, []), ds)
+            sp = (_pk(mslp.get(kc, []), ds) if kc else None) or "Tanpa Pemegang"
+            c = pick[code]; a = agg[(code, y, mo)]
+            rows.append({"Kode Customer": code, "Nama Customer": c.get("customer_name"),
+                         **({"Group": c["_group"]} if mode == "group" else {}),
+                         "Tahun": y, "Bulan": mo, "Periode": f"{y}-{mo:02d}", "Kode C": kc,
+                         "SP Pemegang Bulan Itu": sp, "Revenue": round(a["rev"]), "Bills": a["bills"]})
+        tot = len(rows); s0 = (page - 1) * size
+        return {"part": part, "years": ysel, "total": tot, "rows": rows[s0:s0 + size]}
+
+    if part == "category":
+        agg = defaultdict(lambda: [0.0] * 12)
+        for r in _paged_rows("agg_customer_category_month", "customer_code,kategori,tahun,bulan,channel,revenue"):
+            agg[(r["customer_code"], int(r["tahun"]), r.get("kategori") or "Lainnya")][int(r["bulan"]) - 1] += float(r.get("revenue") or 0)
+        MON = ["Jan","Feb","Mar","Apr","Mei","Jun","Jul","Agu","Sep","Okt","Nov","Des"]
+        keys = sorted(agg, key=lambda k: (pick[k[0]].get("customer_name") or "", k[1], -sum(agg[k])))
+        rows = []
+        for (code, y, kat) in keys:
+            ms = agg[(code, y, kat)]; c = pick[code]
+            rows.append({"Kode Customer": code, "Nama Customer": c.get("customer_name"),
+                         **({"Group": c["_group"]} if mode == "group" else {}),
+                         "Tahun": y, "Kategori": kat, **{MON[i]: round(ms[i]) for i in range(12)},
+                         "Total": round(sum(ms))})
+        tot = len(rows); s0 = (page - 1) * size
+        return {"part": part, "years": ysel, "total": tot, "rows": rows[s0:s0 + size]}
+
+    if part == "group":
+        rev = defaultdict(float)
+        for r in _paged_rows("agg_customer_month", "customer_code,tahun,channel,revenue"):
+            rev[r["customer_code"]] += float(r.get("revenue") or 0)
+        rows = [{"Group": c["_group"], "Kode Customer": code, "Nama Customer": c.get("customer_name"),
+                 "Salesperson Saat Ini": c.get("salesperson_utama"), "Status": c["_status"],
+                 "Revenue Periode": round(rev.get(code, 0.0)), "Terakhir Beli": c.get("last_order_date")}
+                for code, c in pick.items()]
+        rows.sort(key=lambda r: (r["Group"] or "", -r["Revenue Periode"]))
+        return {"part": part, "years": ysel, "total": len(rows), "rows": rows}
+
+    return {"error": "part tidak dikenal"}

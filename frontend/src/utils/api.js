@@ -26,6 +26,8 @@ export const saveSpTargets = (rows) => api.post('/api/settings/sp-targets', { ro
 export const spScan = (name) => api.get('/api/settings/sp-scan', { params: { name } }).then(r => r.data)
 
 export const getSalespersonMonths = (slp, year, channels) => api.get('/api/analytics/salesperson-months', { params: { slp, year, channels } }).then(r => r.data)
+export const getCustomerFilterOptions = () => api.get('/api/analytics/customer-filter-options').then(r => r.data)
+export const getCustomerExport = (p) => api.get('/api/analytics/customer-export', { params: p, timeout: 120000 }).then(r => r.data)
 export const getCustomerAction = (p) => api.get('/api/analytics/customer-action', { params: p }).then(r => r.data)
 export const getCategoryMonthMatrix = (p) => api.get('/api/analytics/category-month-matrix', { params: p }).then(r => r.data)
 export const getCustomerMonths = (code, year) => api.get('/api/analytics/customer-months', { params: { code, year } }).then(r => r.data)

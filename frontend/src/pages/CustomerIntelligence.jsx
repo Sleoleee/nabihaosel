@@ -11,7 +11,7 @@ import { useAuth } from '../context/Auth'
 import { scopeNames } from '../auth/access'
 import {
   getCustomerAnalytics, getCustomerLifecycle, getCustomerCohort, getCustomerListNew,
-  getCustomerBridge, getCustomerDetail, getCustomerGroups, getGroupMembers, getCustomerMonths, getCategoryMonthMatrix, getCustomerAction,
+  getCustomerBridge, getCustomerDetail, getCustomerGroups, getGroupMembers, getCustomerMonths, getCategoryMonthMatrix, getCustomerAction, getCustomerFilterOptions, getCustomerExport,
 } from '../utils/api'
 
 // Palet warna SP dalam tone merah brand (+ abu utk Tanpa Pemegang).
@@ -55,7 +55,22 @@ export default function CustomerIntelligence() {
   const [list, setList] = useState(null)
   const [ritmeSel, setRitmeSel] = useState(null)   // {ritme, kondisi} dari klik panel Ritme Beli
   const tableRef = useRef(null)
-  const holders = useMemo(() => (scopeNames(user) || []).join(',') || undefined, [user])
+  // Filter SPV / SP (diiriskan dgn hak akses login). Arti: customer yg PERNAH dipegang SP tsb.
+  const [fopts, setFopts] = useState(null)
+  const [spvSel, setSpvSel] = useState(user?.scope==='spv' ? (user?.spv||'') : '')
+  const [spSel, setSpSel] = useState(user?.scope==='self' ? (user?.self||'') : '')
+  useEffect(() => { getCustomerFilterOptions().then(setFopts).catch(()=>setFopts(null)) }, [])
+  const teamOf = (spv) => (fopts?.spvs||[]).find(x=>x.spv===spv)?.members || []
+  const holders = useMemo(() => {
+    const base = scopeNames(user)                       // null = semua
+    let pick = null
+    if (spSel) pick = [spSel]
+    else if (spvSel) pick = user?.scope==='spv' ? (base||[]) : teamOf(spvSel)
+    let out = pick ?? base
+    if (pick && base) { const b = new Set(base.map(x=>x.toLowerCase())); out = pick.filter(x=>b.has(x.toLowerCase())) }
+    if (out == null) return undefined
+    return out.length ? out.join(',') : '__tidak_ada__'
+  }, [user, spSel, spvSel, fopts])  // eslint-disable-line
   const scopedList = list?.data || []   // server sudah menerapkan cakupan (param holders)
   const [attention, setAttention] = useState(null)
   const [bridge, setBridge] = useState(null)
@@ -78,44 +93,40 @@ export default function CustomerIntelligence() {
     // Bagian ringan (dim_customer + cohort + daftar overdue) — tampil duluan.
     setLoading(true)
     Promise.all([
-      getCustomerAnalytics({ channels }),
-      getCustomerCohort(),
+      getCustomerAnalytics({ channels, holders }),
       getCustomerListNew({ page:1, limit:8, status:'Perhatian', holders, channel: g.channels?.length===1?g.channels[0]:undefined }),
-    ]).then(([a,c,at])=>{ setAn(a); setCohort(c); setAttention(at?.data||[]) })
+    ]).then(([a,at])=>{ setAn(a); setAttention(at?.data||[]) })
       .catch(()=>{}).finally(()=>setLoading(false))
-  }, [g?.ready, years, channels])
+  }, [g?.ready, years, channels, holders])
 
   // Bagian berat (agg_customer_month: lifecycle + bridge) — dimuat terpisah agar tak memblokir page.
   useEffect(() => {
     if (!g?.ready) return
     setHeavyLoading(true); setLife(null); setBridge(null)
     Promise.all([
-      getCustomerLifecycle({ years, channels }),
-      getCustomerBridge({ years, channels }),
+      getCustomerLifecycle({ years, channels, holders }),
+      getCustomerBridge({ years, channels, holders }),
     ]).then(([l,b])=>{ setLife(l); setBridge(b) })
       .catch(()=>{}).finally(()=>setHeavyLoading(false))
-  }, [g?.ready, years, channels])
+  }, [g?.ready, years, channels, holders])
 
   // Peringkat Group vs Individu (rollup client -> group induk)
   useEffect(() => {
     if (!g?.ready) return
     setRankLoading(true)
     if (groupMode !== 'group') { setRankLoading(false); return }
-    getCustomerGroups({ mode: 'group', years, channels })
+    getCustomerGroups({ mode: 'group', years, channels, holders })
       .then(setRanking).catch(()=>setRanking(null)).finally(()=>setRankLoading(false))
-  }, [g?.ready, groupMode, years, channels])
+  }, [g?.ready, groupMode, years, channels, holders])
   useEffect(()=>setPage(1),[groupMode])
 
-  // Mode Group: HANYA group induk (entri individu tanpa group dibuang), ikut pencarian & cakupan akses
+  // Mode Group: HANYA group induk; cakupan SP/SPV & akses sudah diterapkan server (holders)
   const groupRows = useMemo(() => {
-    const allow = scopeNames(user)
-    const set = allow ? new Set(allow.map(x=>x.trim().toLowerCase())) : null
     const q = (search||'').trim().toLowerCase()
     return (ranking?.entities||[])
       .filter(e => e.is_group)
       .filter(e => !q || (e.label||'').toLowerCase().includes(q))
-      .filter(e => !set || set.has((e.salesperson||'').trim().toLowerCase()))
-  }, [ranking, search, user])
+  }, [ranking, search])
   const groupStats = useMemo(() => {
     const total = groupRows.reduce((a,e)=>a+(e.revenue||0),0)
     const top5 = groupRows.slice(0,5).reduce((a,e)=>a+(e.revenue||0),0)
@@ -129,7 +140,7 @@ export default function CustomerIntelligence() {
       ritme: ritmeSel?.ritme, kondisi: ritmeSel?.kondisi,
       channel: g.channels?.length===1?g.channels[0]:undefined }).then(setList).catch(()=>{})
   }, [g?.ready, tier, status, search, page, channels, holders, ritmeSel])
-  useEffect(()=>setPage(1),[tier,status,search,ritmeSel])
+  useEffect(()=>setPage(1),[tier,status,search,ritmeSel,holders])
 
   // Panel aksi: Customer Kunci & Ritme Beli (ikut filter halaman + akses)
   const [act, setAct] = useState(null)
@@ -189,6 +200,21 @@ export default function CustomerIntelligence() {
         <span style={{ fontSize:11, fontWeight:700, color:'#888' }}>FILTER CUSTOMER</span>
         <select style={selStyle} value={status} onChange={e=>setStatus(e.target.value)}><option value="all">Semua Status</option><option value="Aktif">Aktif</option><option value="Tidak Aktif">Tidak Aktif</option><option value="Hilang">Hilang</option></select>
         <select style={selStyle} value={tier} onChange={e=>setTier(e.target.value)}><option value="all">Semua Tier</option>{(an?.tier_dist||[]).map(t=><option key={t.tier} value={t.tier}>{t.tier}</option>)}</select>
+        <select style={{...selStyle, ...(user?.scope!=='all'?{background:'#f4f4f5',cursor:'not-allowed'}:{})}} value={spvSel}
+          disabled={user?.scope!=='all'} onChange={e=>{ setSpvSel(e.target.value); setSpSel('') }} title={user?.scope!=='all'?'Dikunci sesuai hak akses':''}>
+          <option value="">Semua SPV</option>
+          {(user?.scope==='all' ? (fopts?.spvs||[]).map(x=>x.spv) : [user?.spv].filter(Boolean)).map(v=><option key={v} value={v}>{v}</option>)}
+        </select>
+        <select style={{...selStyle, ...(user?.scope==='self'?{background:'#f4f4f5',cursor:'not-allowed'}:{})}} value={spSel}
+          disabled={user?.scope==='self'} onChange={e=>setSpSel(e.target.value)} title={user?.scope==='self'?'Dikunci sesuai hak akses':''}>
+          <option value="">{spvSel?'Semua SP di tim':'Semua Salesperson'}</option>
+          {(() => {
+            const base = scopeNames(user)
+            let opts = spvSel ? (user?.scope==='spv' ? (base||[]) : teamOf(spvSel)) : (base || fopts?.sps || [])
+            if (user?.scope==='self') opts = [user?.self].filter(Boolean)
+            return [...new Set(opts)].sort((a,b)=>a.localeCompare(b)).map(v=><option key={v} value={v}>{v}</option>)
+          })()}
+        </select>
         <input placeholder="🔍 cari customer" value={search} onChange={e=>setSearch(e.target.value)} style={{...selStyle,width:160}}/>
       </div>
 
@@ -483,7 +509,7 @@ export default function CustomerIntelligence() {
           </>)}
         </Card>
 
-        <Card style={{ padding:16 }}>
+        <Card style={{ padding:16, display:'flex', flexDirection:'column', contain:'size', minHeight:420 }}>
           <div style={{ fontSize:13, fontWeight:600 }}>Ritme Beli & Siapa yang Telat</div>
           {actLoading ? <Skeleton height={300}/> : !act?.kondisi ? <div style={{color:'#888',fontSize:13,padding:'20px 0'}}>Tidak ada data untuk filter ini</div> : (()=>{
             const K = [
@@ -518,12 +544,12 @@ export default function CustomerIntelligence() {
               {/* daftar kerja */}
               <div style={{ display:'flex', justifyContent:'space-between', alignItems:'baseline', marginBottom:6 }}>
                 <div style={{ fontSize:12, fontWeight:600 }}>Siapa yang harus dihubungi</div>
-                {act.n_telat_list>act.telat_top.length && <button onClick={()=>pickRitme(null,'telat')} style={{ border:'none', background:'none', color:'#d31137', cursor:'pointer', fontSize:11.5, fontWeight:600 }}>Lihat semua {formatNumber(act.n_telat_list)} →</button>}
+                {act.n_telat_list>0 && <button onClick={()=>pickRitme(null,'telat')} style={{ border:'none', background:'none', color:'#d31137', cursor:'pointer', fontSize:11.5, fontWeight:600 }}>Lihat semua {formatNumber(act.n_telat_list)} →</button>}
               </div>
               {!act.telat_top.length ? <div style={{ color:'#888', fontSize:12, padding:'10px 0' }}>Tidak ada customer telat.</div> : (
-                <div style={{ overflowX:'auto' }}>
+                <div style={{ overflow:'auto', flex:1, minHeight:0 }}>
                   <table style={{ width:'100%', borderCollapse:'collapse', fontSize:11.5 }}>
-                    <thead><tr style={{ color:'#888', fontSize:10.5, borderBottom:'2px solid #f0f0f0' }}>
+                    <thead><tr style={{ color:'#888', fontSize:10.5, borderBottom:'2px solid #f0f0f0', position:'sticky', top:0, background:'#fff' }}>
                       {['Customer','Salesperson','Biasanya','Tidak beli','Risiko/bln'].map((h,i)=><th key={h} style={{ padding:'5px 6px', textAlign:i<=1?'left':'right', fontWeight:600, whiteSpace:'nowrap' }}>{h}</th>)}
                     </tr></thead>
                     <tbody>
@@ -579,7 +605,7 @@ export default function CustomerIntelligence() {
             ...(status && status!=='all' ? [`Status ${status}`] : []),
             ...(tier && tier!=='all' ? [String(tier).split(' — ')[0]] : []),
             ...(search ? [`Cari "${search}"`] : []),
-            ...(holders ? [user?.scope==='self' ? 'Customer saya' : 'Customer tim saya'] : []),
+            ...(spSel ? [`SP ${spSel}`] : spvSel ? [spvSel] : holders ? [user?.scope==='self' ? 'Customer saya' : 'Customer tim saya'] : []),
             ...(coreOnly ? ['Produk inti'] : []),
           ].map((t,i)=><span key={i} style={{ background:'#f4f4f5', color:'#444', borderRadius:10, padding:'2px 8px' }}>{t}</span>)}
           {cmx && <span style={{ color:'#888', marginLeft:4 }}>· {formatNumber(cmx.n_customers_beli)} customer bertransaksi dari {formatNumber(cmx.n_customers_filter)} yang lolos filter</span>}
