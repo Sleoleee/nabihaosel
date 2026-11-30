@@ -278,7 +278,7 @@ export default function CustomerIntelligence() {
         </div>
         {groupMode==='individu' && ritmeSel && (
           <div style={{ display:'flex', alignItems:'center', gap:8, background:'#fdecef', border:'1px solid #f5c2cd', borderRadius:8, padding:'6px 10px', marginBottom:10, fontSize:12 }}>
-            <span>Menampilkan customer ritme <b>{ritmeSel.ritme}</b> yang <b style={{color:'#d31137'}}>{ritmeSel.kondisi==='telat'?'telat (>2× ritme, min. 14 hari)':ritmeSel.kondisi==='hilang'?'sudah >6 bulan tak beli':'masih sesuai ritme'}</b></span>
+            <span>Menampilkan customer{ritmeSel.ritme?<> ritme <b>{ritmeSel.ritme}</b></>:''} yang <b style={{color:'#d31137'}}>{({telat:'telat dari kebiasaan belinya (>2× jeda, min. 14 hari)', hilang:'sudah >6 bulan tak beli', sesuai:'masih sesuai kebiasaan belinya', baru1x:'baru sekali beli'})[ritmeSel.kondisi]}</b></span>
             <button onClick={()=>setRitmeSel(null)} style={{ marginLeft:'auto', border:'1px solid #e5a3b0', background:'#fff', borderRadius:6, padding:'2px 8px', cursor:'pointer', fontSize:11.5 }}>✕ Hapus filter</button>
           </div>
         )}
@@ -485,38 +485,63 @@ export default function CustomerIntelligence() {
 
         <Card style={{ padding:16 }}>
           <div style={{ fontSize:13, fontWeight:600 }}>Ritme Beli & Siapa yang Telat</div>
-          {actLoading ? <Skeleton height={300}/> : !act?.ritme ? <div style={{color:'#888',fontSize:13,padding:'20px 0'}}>Tidak ada data untuk filter ini</div> : (<>
-            <div style={{ fontSize:12.5, color:'#333', margin:'6px 0 2px', lineHeight:1.45 }}>
-              {act.n_telat>0
-                ? <><b style={{color:'#d31137'}}>{formatNumber(act.n_telat)}</b> customer telat beli dari ritme normalnya (±{formatRupiahShort(act.risk_telat)}/bulan berisiko){act.ritme_terbanyak_telat?<>, terbanyak di ritme <b>{act.ritme_terbanyak_telat}</b></>:''}.</>
-                : <span style={{color:'#15803d'}}>Tidak ada customer yang telat dari ritme belinya.</span>}
-            </div>
-            <div style={{ fontSize:11, color:'#888', marginBottom:10 }}>Ritme = median jeda antar hari beli tiap customer. Telat = belum beli lebih dari 2× ritmenya (minimal 14 hari) tapi belum &gt;6 bulan.{act.data_cutoff && <> Data per <b style={{color:'#555'}}>{fmtTgl(act.data_cutoff)}</b>.</>} <b style={{color:'#555'}}>Aksi:</b> klik batang merah untuk daftar telepon/kunjungan.</div>
-            <ResponsiveContainer width="100%" height={210}>
-              <BarChart data={act.ritme} margin={{ top:4, right:6, left:0, bottom:0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" vertical={false}/>
-                <XAxis dataKey="ritme" tick={{fontSize:10.5,fill:'#666'}}/>
-                <YAxis tick={{fontSize:10,fill:'#888'}} width={34}/>
-                <Tooltip cursor={{fill:'rgba(0,0,0,0.04)'}} content={({active,payload})=>{
-                  if(!active||!payload?.length) return null; const d=payload[0].payload
-                  return <div style={{ background:'#1a1a1a', color:'#fff', borderRadius:8, padding:'8px 11px', fontSize:11.5 }}>
-                    <div style={{ fontWeight:700, marginBottom:3 }}>Ritme {d.ritme}</div>
-                    <div>Sesuai ritme: {formatNumber(d.sesuai)}</div>
-                    <div style={{color:'#ff8fa3'}}>Telat: {formatNumber(d.telat)} · ±{formatRupiahShort(d.risk_telat)}/bln</div>
-                    <div style={{color:'#bbb'}}>Hilang (&gt;6 bln): {formatNumber(d.hilang)}</div>
-                    <div style={{color:'#999',marginTop:3,fontSize:10.5}}>Klik segmen untuk lihat daftarnya</div>
-                  </div>}}/>
-                <Legend wrapperStyle={{fontSize:11}}/>
-                <Bar dataKey="sesuai" name="Sesuai ritme" stackId="r" fill="#d9d4d1" cursor="pointer" onClick={(d)=>pickRitme(d.ritme,'sesuai')}/>
-                <Bar dataKey="telat" name="Telat" stackId="r" fill="#d31137" cursor="pointer" onClick={(d)=>pickRitme(d.ritme,'telat')}/>
-                <Bar dataKey="hilang" name="Hilang >6 bln" stackId="r" fill="#6b6461" cursor="pointer" radius={[3,3,0,0]} onClick={(d)=>pickRitme(d.ritme,'hilang')}/>
-              </BarChart>
-            </ResponsiveContainer>
-            <div style={{ display:'flex', gap:10, alignItems:'center', marginTop:10, background:'#f8f8f8', borderRadius:8, padding:'8px 12px', fontSize:12 }}>
-              <span style={{ fontSize:18, fontWeight:700, color:'#4a6fa5' }}>{formatNumber(act.one_time.n)}</span>
-              <span style={{ color:'#555', lineHeight:1.35 }}>customer <b>baru beli sekali</b> ({act.one_time.pct}%) · {formatNumber(act.one_time.baru_3bln)} di antaranya beli dalam 3 bulan terakhir. <b>Peluang:</b> dorong order kedua.</span>
-            </div>
-          </>)}
+          {actLoading ? <Skeleton height={300}/> : !act?.kondisi ? <div style={{color:'#888',fontSize:13,padding:'20px 0'}}>Tidak ada data untuk filter ini</div> : (()=>{
+            const K = [
+              ['sesuai','Sesuai ritme','#d9d4d1','#555'],
+              ['telat','Telat','#d31137','#fff'],
+              ['baru1x','Baru 1× beli','#4a6fa5','#fff'],
+              ['hilang','Hilang >6 bln','#6b6461','#fff'],
+            ]
+            const tot = K.reduce((a,[k])=>a+(act.kondisi[k]||0),0) || 1
+            const ritmeTxt = (iv) => !iv ? '—' : iv<=7 ? `tiap ${Math.round(iv)} hari` : iv<=60 ? `tiap ${Math.round(iv)} hari` : `tiap ±${Math.round(iv/30)} bulan`
+            return (<>
+              <div style={{ fontSize:12.5, color:'#333', margin:'6px 0 2px', lineHeight:1.45 }}>
+                {act.n_telat>0
+                  ? <><b style={{color:'#d31137'}}>{formatNumber(act.n_telat)}</b> customer telat beli dari kebiasaannya · ±<b>{formatRupiahShort(act.risk_telat)}</b>/bulan berisiko.</>
+                  : <span style={{color:'#15803d'}}>Tidak ada customer yang telat dari kebiasaan belinya.</span>}
+              </div>
+              <div style={{ fontSize:11, color:'#888', marginBottom:10 }}>Telat = belum beli lebih dari 2× jeda biasanya (min. 14 hari), belum &gt;6 bulan.{act.data_cutoff && <> Data per <b style={{color:'#555'}}>{fmtTgl(act.data_cutoff)}</b>.</>} Klik segmen untuk menampilkan customer-nya di tabel.</div>
+              {/* bar ringkas, segmen bisa diklik */}
+              <div style={{ display:'flex', height:30, borderRadius:7, overflow:'hidden', border:'1px solid #eee' }}>
+                {K.map(([k,l,bg,fg])=>{ const n=act.kondisi[k]||0; if(!n) return null; const on=ritmeSel?.kondisi===k && !ritmeSel?.ritme
+                  return <button key={k} onClick={()=>pickRitme(null,k)} title={`${l}: ${formatNumber(n)} customer — klik untuk lihat daftarnya`}
+                    style={{ width:`${n/tot*100}%`, minWidth:n?28:0, background:bg, color:fg, border:'none', cursor:'pointer', font:'inherit', fontSize:11, fontWeight:700,
+                      outline:on?'3px solid #1a1a1a':'none', outlineOffset:-3, whiteSpace:'nowrap', overflow:'hidden' }}>{n/tot>0.07?formatNumber(n):''}</button> })}
+              </div>
+              <div style={{ display:'flex', flexWrap:'wrap', gap:'4px 14px', margin:'8px 0 12px', fontSize:11, color:'#555' }}>
+                {K.map(([k,l,bg])=>(
+                  <button key={k} onClick={()=>pickRitme(null,k)} style={{ display:'flex', alignItems:'center', gap:5, border:'none', background:'none', padding:0, cursor:'pointer', font:'inherit', fontSize:11, color:'#555' }}>
+                    <span style={{ width:10, height:10, borderRadius:2, background:bg }}/>{l} <b>{formatNumber(act.kondisi[k]||0)}</b>
+                    {k==='baru1x' && act.baru_3bln>0 && <span style={{color:'#4a6fa5'}}>({formatNumber(act.baru_3bln)} dlm 3 bln: dorong order ke-2)</span>}
+                  </button>))}
+              </div>
+              {/* daftar kerja */}
+              <div style={{ display:'flex', justifyContent:'space-between', alignItems:'baseline', marginBottom:6 }}>
+                <div style={{ fontSize:12, fontWeight:600 }}>Siapa yang harus dihubungi</div>
+                {act.n_telat_list>act.telat_top.length && <button onClick={()=>pickRitme(null,'telat')} style={{ border:'none', background:'none', color:'#d31137', cursor:'pointer', fontSize:11.5, fontWeight:600 }}>Lihat semua {formatNumber(act.n_telat_list)} →</button>}
+              </div>
+              {!act.telat_top.length ? <div style={{ color:'#888', fontSize:12, padding:'10px 0' }}>Tidak ada customer telat.</div> : (
+                <div style={{ overflowX:'auto' }}>
+                  <table style={{ width:'100%', borderCollapse:'collapse', fontSize:11.5 }}>
+                    <thead><tr style={{ color:'#888', fontSize:10.5, borderBottom:'2px solid #f0f0f0' }}>
+                      {['Customer','Salesperson','Biasanya','Tidak beli','Risiko/bln'].map((h,i)=><th key={h} style={{ padding:'5px 6px', textAlign:i<=1?'left':'right', fontWeight:600, whiteSpace:'nowrap' }}>{h}</th>)}
+                    </tr></thead>
+                    <tbody>
+                      {act.telat_top.map(t=>(
+                        <tr key={t.customer_code} style={{ borderBottom:'1px solid #f5f5f5' }}>
+                          <td style={{ padding:'5px 6px', maxWidth:160, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>
+                            <span onClick={()=>openCustomer(t.customer_code)} style={{ color:'#d31137', cursor:'pointer', fontWeight:600 }}>{t.customer_name}</span></td>
+                          <td style={{ padding:'5px 6px', color:'#666', whiteSpace:'nowrap' }}>{t.salesperson||'—'}</td>
+                          <td style={{ padding:'5px 6px', textAlign:'right', color:'#666', whiteSpace:'nowrap' }}>{ritmeTxt(t.interval)}</td>
+                          <td style={{ padding:'5px 6px', textAlign:'right', fontWeight:600, color:'#d31137', whiteSpace:'nowrap' }}>{t.days_since} hari</td>
+                          <td style={{ padding:'5px 6px', textAlign:'right', whiteSpace:'nowrap' }}>{formatRupiahShort(t.avg_bulan)}</td>
+                        </tr>))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </>)
+          })()}
         </Card>
       </div>
 

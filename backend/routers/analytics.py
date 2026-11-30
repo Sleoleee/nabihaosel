@@ -1473,7 +1473,9 @@ def _kondisi_ritme(c):
     d = float(d)
     if d > 180:
         return "hilang"
-    if iv and d > max(2 * float(iv), 14):
+    if not iv:
+        return "baru1x"          # belum punya ritme: baru sekali beli (atau semua nota di 1 hari)
+    if d > max(2 * float(iv), 14):
         return "telat"
     return "sesuai"
 
@@ -1540,7 +1542,7 @@ def customer_action(years: Optional[str] = Query(None), channels: Optional[str] 
         code = c["customer_code"]; r = rev_sel[code]
         yoy = round((rev_cy[code] - rev_py[code]) / rev_py[code] * 100, 1) if rev_py.get(code) else None
         kond = _kondisi_ritme(c)
-        risiko = (kond != "sesuai") or (yoy is not None and yoy <= -10)
+        risiko = (kond in ("telat", "hilang")) or (yoy is not None and yoy <= -10)
         alasan = []
         if kond == "telat": alasan.append("lewat 2x ritme beli")
         if kond == "hilang": alasan.append(">6 bln tak beli")
@@ -1558,31 +1560,27 @@ def customer_action(years: Optional[str] = Query(None), channels: Optional[str] 
     n_buyers = len(ranked)
     risk_key = [k for k in key if k["risiko"]]
 
-    # ---- Ritme beli ----
-    rb = {k: {"ritme": k, "sesuai": 0, "telat": 0, "hilang": 0, "risk_telat": 0.0} for k in RITME_ORDER}
-    one_time = {"n": 0, "baru_3bln": 0, "revenue": 0.0}
+    # ---- Kondisi ritme beli (saling lepas) + daftar kerja: customer telat dgn risiko terbesar ----
+    kondisi = {"sesuai": 0, "telat": 0, "hilang": 0, "baru1x": 0}
+    baru_3bln = 0; risk_telat = 0.0; telat = []
     for c in cust:
-        rt = _ritme(c.get("interval_normal_hari"))
-        if not rt:
-            if int(c.get("jumlah_bills") or 0) <= 1:
-                one_time["n"] += 1; one_time["revenue"] += rev_sel.get(c["customer_code"], 0.0)
-                if c.get("days_since_last_order") is not None and float(c["days_since_last_order"]) <= 90:
-                    one_time["baru_3bln"] += 1
-            continue
-        kd = _kondisi_ritme(c); rb[rt][kd] += 1
-        if kd == "telat": rb[rt]["risk_telat"] += float(c.get("monetary") or 0)
-    ritme = [dict(v, risk_telat=round(v["risk_telat"])) for v in rb.values()]
-    n_telat = sum(v["telat"] for v in ritme); risk_telat = sum(v["risk_telat"] for v in ritme)
-    worst = max(ritme, key=lambda v: v["telat"]) if ritme else None
-    n_repeat = sum(v["sesuai"] + v["telat"] + v["hilang"] for v in ritme)
+        kd = _kondisi_ritme(c); kondisi[kd] += 1
+        if kd == "baru1x" and c.get("days_since_last_order") is not None and float(c["days_since_last_order"]) <= 90:
+            baru_3bln += 1
+        if kd == "telat":
+            m = float(c.get("monetary") or 0); risk_telat += m
+            telat.append({"customer_code": c["customer_code"], "customer_name": c.get("customer_name") or c["customer_code"],
+                          "salesperson": c.get("salesperson_utama"), "interval": c.get("interval_normal_hari"),
+                          "days_since": c.get("days_since_last_order"), "avg_bulan": round(m),
+                          "last_order_date": c.get("last_order_date")})
+    telat.sort(key=lambda x: -x["avg_bulan"])
+    n_telat = kondisi["telat"]
 
     return {
         "year": cy, "years": ysel, "data_cutoff": data_cutoff, "n_customers": len(cust), "n_buyers": n_buyers, "total_revenue": round(tot),
         "key_customers": key, "top_share": top_share,
         "n_risk_key": len(risk_key), "risk_key_avg_bulan": round(sum(k["avg_bulan"] for k in risk_key)),
         "pareto80": {"n": n80, "pct_customer": round(n80 / n_buyers * 100, 1) if n_buyers else 0},
-        "ritme": ritme, "n_telat": n_telat, "risk_telat": round(risk_telat),
-        "ritme_terbanyak_telat": worst["ritme"] if worst and worst["telat"] else None,
-        "one_time": {"n": one_time["n"], "baru_3bln": one_time["baru_3bln"], "revenue": round(one_time["revenue"]),
-                     "pct": round(one_time["n"] / (one_time["n"] + n_repeat) * 100, 1) if (one_time["n"] + n_repeat) else 0},
+        "kondisi": kondisi, "n_telat": n_telat, "risk_telat": round(risk_telat),
+        "baru_3bln": baru_3bln, "telat_top": telat[:top], "n_telat_list": len(telat),
     }
