@@ -73,6 +73,7 @@ BRANCH_GROUP_ORDER = ["E-Commerce", "SUKSES JAYA", "NAMI", "BLOOMIE", "K25", "OT
 CORE_BRANCH = "1.K25"
 _ECOMMERCE   = {"SHOPEE", "TIKTOK", "TKPD", "BLIBLI", "LAZADA"}
 _SUKSES_JAYA = {"ASEMKA", "TENGSE", "DOMPET"}
+_BLOOMIE     = {"BLOOMIE", "BLM"}   # BLM = kode branch Bloomie mulai Okt 2026
 
 
 # Pola substring branch per channel (untuk hapus data by channel via ilike).
@@ -81,7 +82,7 @@ _CHANNEL_PATTERNS = {
     "E-Commerce": ["SHOPEE", "TIKTOK", "TKPD", "BLIBLI", "LAZADA"],
     "SUKSES JAYA": ["ASEMKA", "TENGSE", "DOMPET"],
     "NAMI": ["NAMI"],
-    "BLOOMIE": ["BLOOMIE"],
+    "BLOOMIE": ["BLOOMIE", "BLM"],
     "K25": ["K25"],
 }
 
@@ -102,7 +103,7 @@ def branch_group(branch):
         return "SUKSES JAYA"
     if core.startswith("NAMI"):
         return "NAMI"
-    if core == "BLOOMIE":
+    if core in _BLOOMIE:
         return "BLOOMIE"
     if core == "K25":
         return "K25"
