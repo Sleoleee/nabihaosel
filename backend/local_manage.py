@@ -6,6 +6,7 @@ yang dulu menyentuh Supabase (kini Supabase hanya agregat).
   python local_manage.py --delete --channel BLOOMIE --year 2026
   python local_manage.py --delete --all --year 2026       # hapus overall tahun 2026
   python local_manage.py --delete --channel K25 --from 2026-01-01 --to 2026-06-30
+  python local_manage.py --inspect --from 2026-07-01       # rincian per branch mentah, per bulan & cek duplikat
 
 Setelah menghapus, jalankan build_analytics.py agar agregat di Supabase sinkron.
 """
@@ -62,10 +63,40 @@ def delete(conn, channel, year, dfrom, dto, allch):
     print(f"✓ {n} baris dihapus. Jalankan build_analytics.py agar agregat sinkron.")
 
 
+def inspect(conn, dfrom, dto):
+    """Rincian per branch mentah (-> channel) + baris per channel per bulan + cek duplikat baris."""
+    clauses, params = [], []
+    if dfrom: clauses.append("posting_date >= ?"); params.append(dfrom)
+    if dto:   clauses.append("posting_date <= ?"); params.append(dto)
+    where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+    print(f"\n== Per branch mentah {dfrom or ''}..{dto or ''} ==")
+    print(f'{"Branch mentah":22} {"-> Channel":15} {"Baris":>9} {"Nota":>7} {"Awal":>11} {"Akhir":>11}')
+    q = (f"SELECT COALESCE(branch,'(KOSONG)'), COUNT(*), COUNT(DISTINCT document_number), MIN(posting_date), MAX(posting_date) "
+         f"FROM transactions{where} GROUP BY 1 ORDER BY 2 DESC")
+    for b, n, d, mn, mx in conn.execute(q, params):
+        ch = config.branch_group(None if b == "(KOSONG)" else b)
+        print(f"{str(b)[:22]:22} {ch:15} {n:>9} {d:>7} {str(mn):>11} {str(mx):>11}")
+    print(f"\n== Baris per channel per bulan ==")
+    per = defaultdict(lambda: defaultdict(int)); months = set()
+    for r in conn.execute(f"SELECT branch, substr(posting_date,1,7) FROM transactions{where}", params):
+        ch = config.branch_group(r[0]); per[ch][r[1]] += 1; months.add(r[1])
+    months = sorted(m for m in months if m)
+    print(f'{"Channel":15}' + "".join(f"{m:>10}" for m in months))
+    for ch in config.BRANCH_GROUP_ORDER:
+        if ch in per:
+            print(f"{ch:15}" + "".join(f"{per[ch].get(m,0):>10}" for m in months))
+    q = (f"SELECT COUNT(*), COALESCE(SUM(c-1),0) FROM (SELECT COUNT(*) c FROM transactions{where} "
+         f"GROUP BY document_number, posting_date, customer_code, item_no, quantity, new_row_total, branch HAVING COUNT(*)>1)")
+    grp, extra = conn.execute(q, params).fetchone()
+    print(f"\n== Cek duplikat == {grp} kombinasi baris identik muncul >1x; kelebihan {extra} baris.")
+    print("(Sedikit duplikat bisa wajar dari sumbernya; ribuan = kemungkinan file ter-input dua kali.)")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--delete", action="store_true")
+    ap.add_argument("--inspect", action="store_true")
     ap.add_argument("--channel", default=None)
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--year", type=int, default=None)
@@ -76,10 +107,12 @@ def main():
     conn = local_store.connect(); local_store.ensure_schema(conn)
     if args.status:
         status(conn)
+    elif args.inspect:
+        inspect(conn, args.dfrom, args.dto)
     elif args.delete:
         delete(conn, args.channel, args.year, args.dfrom, args.dto, args.all)
     else:
-        print("Pakai --status atau --delete. Lihat --help.")
+        print("Pakai --status, --inspect atau --delete. Lihat --help.")
     conn.close()
 
 
