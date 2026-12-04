@@ -70,18 +70,21 @@ pip install -r requirements.txt
 
 Library baru di versi ini: `psycopg[binary]` (driver PostgreSQL) dan `PyJWT` (token login).
 
-## 5. Pulihkan data dari file backup
+## 5. Buat tabel & masukkan data dari file backup
 
-Data dikirim Osel sebagai **1 file backup PostgreSQL**: `sales_dashboard.dump`
-(dibuat dari database yang sudah diverifikasi cocok 100% dengan data lama). Kirim/terima lewat jalur privat.
-
-Pulihkan ke database **yang masih kosong** (langkah 1), lalu lengkapi tabel:
+Data dikirim Osel sebagai **1 file**: `sales_dashboard_data.sql` (isi DATA saja, format teks SQL — bisa dibaca
+PostgreSQL versi berapa pun). File dibuat dari database yang sudah diverifikasi cocok 100% dengan data lama.
+Kirim/terima lewat jalur privat.
 
 ```bash
-pg_restore --no-owner --no-privileges -U sales_app -h localhost -d sales_dashboard sales_dashboard.dump
 cd backend
-python setup_postgres.py          # memastikan semua tabel/index ada (aman diulang, tidak menghapus data)
+python setup_postgres.py      # 1) buat semua tabel (aman diulang, tidak menghapus data)
+psql -U sales_app -h localhost -d sales_dashboard -f /path/ke/sales_dashboard_data.sql    # 2) isi data
+python setup_postgres.py      # 3) jalankan sekali lagi (memastikan semua lengkap)
 ```
+
+> Bila psql versi lama menampilkan `invalid command \restrict` atau `unrecognized configuration parameter
+> "transaction_timeout"`, **abaikan** — itu baris pengaturan dari pg_dump versi baru; data tetap masuk.
 
 Cek cepat jumlah data (harus > 0):
 
@@ -90,7 +93,7 @@ SELECT COUNT(*) FROM dim_customer;
 SELECT COUNT(*), SUM(revenue) FROM agg_customer_month;
 ```
 
-Setelah dipulihkan, **hapus file `sales_dashboard.dump` dari server** (atau simpan di lokasi backup yang terlindungi).
+Setelah selesai, **hapus file `sales_dashboard_data.sql` dari server** (atau simpan di lokasi backup yang terlindungi).
 
 ## 6. Buat akun login
 
