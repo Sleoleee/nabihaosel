@@ -1,51 +1,52 @@
 import { createContext, useContext, useEffect, useState } from 'react'
-import { USERS, ROLES, AUTH_KEY } from '../config/auth'
+import { AUTH_KEY } from '../config/auth'
+import { apiLogin, apiMe, setAuthToken } from '../utils/api'
 
 const AuthContext = createContext(null)
 
-// Bangun objek user tersimpan (tanpa password) + resolusi konfigurasi peran.
-function buildUser(match) {
-  const r = ROLES[match.role] || ROLES.sp
-  return {
-    username: match.username, name: match.name || match.username,
-    role: match.role, roleLabel: r.label,
-    spv: match.spv || null, self: match.self || null,
-    pages: r.pages, channelLock: r.channelLock, scope: r.scope, canEdit: r.canEdit,
-    ts: Date.now(),
-  }
-}
-
+// Login dicek di SERVER. Browser hanya menyimpan token (JWT) + profil dari server.
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null)
   const [ready, setReady] = useState(false)
 
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem(AUTH_KEY)
-      if (raw) {
-        const saved = JSON.parse(raw)
-        // revalidasi: pastikan akun masih ada; re-resolve konfigurasi peran (agar perubahan peran ikut)
-        const match = USERS.find(u => u.username === saved.username)
-        if (match) setUser(buildUser(match))
-      }
-    } catch { /* ignore */ }
-    setReady(true)
-  }, [])
-
-  const login = (username, password) => {
-    const match = USERS.find(
-      u => u.username.toLowerCase() === (username || '').trim().toLowerCase() && u.password === password
-    )
-    if (!match) return false
-    const u = buildUser(match)
-    setUser(u)
-    try { localStorage.setItem(AUTH_KEY, JSON.stringify(u)) } catch { /* ignore */ }
-    return true
+  const logout = () => {
+    setUser(null); setAuthToken(null)
+    try { localStorage.removeItem(AUTH_KEY) } catch { /* ignore */ }
   }
 
-  const logout = () => {
-    setUser(null)
-    try { localStorage.removeItem(AUTH_KEY) } catch { /* ignore */ }
+  useEffect(() => {
+    let saved = null
+    try { saved = JSON.parse(localStorage.getItem(AUTH_KEY) || 'null') } catch { /* ignore */ }
+    if (!saved?.token) { setReady(true); return }
+    setAuthToken(saved.token)
+    // revalidasi ke server: token masih berlaku & peran terbaru
+    apiMe().then(u => {
+      setUser(u)
+      try { localStorage.setItem(AUTH_KEY, JSON.stringify({ token: saved.token, user: u })) } catch { /* ignore */ }
+    }).catch(() => logout()).finally(() => setReady(true))
+  }, [])
+
+  useEffect(() => {
+    const h = () => logout()                     // token kedaluwarsa / ditolak (401) dari mana pun
+    window.addEventListener('auth:expired', h)
+    return () => window.removeEventListener('auth:expired', h)
+  }, [])
+
+  // return: { ok: true } | { ok: false, message }
+  const login = async (username, password) => {
+    try {
+      const r = await apiLogin(username, password)
+      setAuthToken(r.token); setUser(r.user)
+      try { localStorage.setItem(AUTH_KEY, JSON.stringify({ token: r.token, user: r.user })) } catch { /* ignore */ }
+      return { ok: true }
+    } catch (e) {
+      const st = e?.response?.status
+      const msg = e?.response?.data?.detail
+      if (st === 401) return { ok: false, message: 'Username atau password salah.' }
+      if (st === 429) return { ok: false, message: msg || 'Terlalu banyak percobaan. Coba lagi nanti.' }
+      if (!e?.response) return { ok: false, message: 'Server tidak dapat dihubungi.' }
+      return { ok: false, message: msg || 'Login gagal.' }
+    }
   }
 
   return (

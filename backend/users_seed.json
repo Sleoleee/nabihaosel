@@ -1,0 +1,175 @@
+[
+ {
+  "username": "owner",
+  "role": "editor",
+  "name": "Owner (kamu)"
+ },
+ {
+  "username": "boe",
+  "role": "boe",
+  "name": "Board of Executives"
+ },
+ {
+  "username": "manager",
+  "role": "manager",
+  "name": "Sales Manager"
+ },
+ {
+  "username": "spv.ari",
+  "role": "spv",
+  "spv": "SPV ARI",
+  "name": "SPV ARI"
+ },
+ {
+  "username": "spv.regen",
+  "role": "spv",
+  "spv": "SPV REGEN",
+  "name": "SPV REGEN"
+ },
+ {
+  "username": "spv.abdul",
+  "role": "spv",
+  "spv": "SPV ABDUL Wahid",
+  "name": "SPV ABDUL Wahid"
+ },
+ {
+  "username": "sp.michella",
+  "role": "sp",
+  "self": "Michella",
+  "spv": "SPV ARI",
+  "name": "Michella"
+ },
+ {
+  "username": "sp.leppi",
+  "role": "sp",
+  "self": "Leppi",
+  "spv": "SPV ARI",
+  "name": "Leppi"
+ },
+ {
+  "username": "sp.shifa",
+  "role": "sp",
+  "self": "Shifa",
+  "spv": "SPV ARI",
+  "name": "Shifa"
+ },
+ {
+  "username": "sp.dinda",
+  "role": "sp",
+  "self": "Dinda",
+  "spv": "SPV ARI",
+  "name": "Dinda"
+ },
+ {
+  "username": "sp.fajar",
+  "role": "sp",
+  "self": "Fajar",
+  "spv": "SPV ARI",
+  "name": "Fajar"
+ },
+ {
+  "username": "sp.riska",
+  "role": "sp",
+  "self": "Riska",
+  "spv": "SPV ARI",
+  "name": "Riska"
+ },
+ {
+  "username": "sp.rizal",
+  "role": "sp",
+  "self": "Rizal",
+  "spv": "SPV REGEN",
+  "name": "Rizal"
+ },
+ {
+  "username": "sp.indah",
+  "role": "sp",
+  "self": "Indah",
+  "spv": "SPV REGEN",
+  "name": "Indah"
+ },
+ {
+  "username": "sp.rachel",
+  "role": "sp",
+  "self": "Rachel",
+  "spv": "SPV REGEN",
+  "name": "Rachel"
+ },
+ {
+  "username": "sp.sadarmawati",
+  "role": "sp",
+  "self": "Sadarmawati",
+  "spv": "SPV REGEN",
+  "name": "Sadarmawati"
+ },
+ {
+  "username": "sp.dina",
+  "role": "sp",
+  "self": "Dina",
+  "spv": "SPV REGEN",
+  "name": "Dina"
+ },
+ {
+  "username": "sp.ine",
+  "role": "sp",
+  "self": "Ine",
+  "spv": "SPV REGEN",
+  "name": "Ine"
+ },
+ {
+  "username": "sp.marlina",
+  "role": "sp",
+  "self": "Marlina",
+  "spv": "SPV REGEN",
+  "name": "Marlina"
+ },
+ {
+  "username": "sp.zain",
+  "role": "sp",
+  "self": "Zain",
+  "spv": "SPV ABDUL Wahid",
+  "name": "Zain"
+ },
+ {
+  "username": "sp.evi",
+  "role": "sp",
+  "self": "Evi",
+  "spv": "SPV ABDUL Wahid",
+  "name": "Evi"
+ },
+ {
+  "username": "sp.wendy",
+  "role": "sp",
+  "self": "Wendy",
+  "spv": "SPV ABDUL Wahid",
+  "name": "Wendy"
+ },
+ {
+  "username": "sp.sandi",
+  "role": "sp",
+  "self": "Sandi",
+  "spv": "SPV ABDUL Wahid",
+  "name": "Sandi"
+ },
+ {
+  "username": "sp.alim",
+  "role": "sp",
+  "self": "Alim",
+  "spv": "SPV ABDUL Wahid",
+  "name": "Alim"
+ },
+ {
+  "username": "sp.achmadcanv",
+  "role": "sp",
+  "self": "Achmad Canv",
+  "spv": "SPV ABDUL Wahid",
+  "name": "Achmad Canv"
+ },
+ {
+  "username": "sp.alysia",
+  "role": "sp",
+  "self": "Alysia",
+  "spv": "SPV ABDUL Wahid",
+  "name": "Alysia"
+ }
+]

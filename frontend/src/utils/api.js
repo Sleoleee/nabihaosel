@@ -6,6 +6,23 @@ const BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000'
 // request ditolak agar panel jatuh ke state kosong, bukan skeleton selamanya.
 const api = axios.create({ baseURL: BASE, timeout: 30000 })
 
+// ---- Autentikasi: token JWT dari /api/auth/login dikirim di setiap request ----
+let _token = null
+export const setAuthToken = (t) => { _token = t || null }
+api.interceptors.request.use(cfg => {
+  if (_token) cfg.headers = { ...(cfg.headers || {}), Authorization: `Bearer ${_token}` }
+  return cfg
+})
+api.interceptors.response.use(r => r, err => {
+  const url = err?.config?.url || ''
+  if (err?.response?.status === 401 && !url.includes('/api/auth/login')) {
+    window.dispatchEvent(new Event('auth:expired'))   // sesi habis -> kembali ke halaman login
+  }
+  return Promise.reject(err)
+})
+export const apiLogin = (username, password) => api.post('/api/auth/login', { username, password }).then(r => r.data)
+export const apiMe = () => api.get('/api/auth/me').then(r => r.data)
+
 export const buildParams = (filters = {}) => {
   const params = {}
   Object.entries(filters).forEach(([k, v]) => {

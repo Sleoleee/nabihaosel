@@ -9,15 +9,23 @@ from routers import upload, overview, customers, products, sales, discounts, ana
 
 app = FastAPI(title="Sales Analytics API")
 
-frontend_url = os.getenv("FRONTEND_URL", "*")
+import auth
+
+# 1) Penjaga API: semua /api/* wajib token & dicek hak aksesnya (lihat auth.py)
+app.middleware("http")(auth.guard)
+
+# 2) CORS (paling luar, supaya respons 401/403 tetap terbaca browser).
+#    ALLOWED_ORIGINS = daftar domain front end, pisahkan koma. Kosong -> semua origin (mode lama).
+_origins = [o.strip().rstrip("/") for o in (os.getenv("ALLOWED_ORIGINS") or "").split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_origins or ["*"],
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
+app.include_router(auth.router, prefix="/api/auth")
 app.include_router(upload.router, prefix="/api")
 app.include_router(overview.router, prefix="/api/overview")
 app.include_router(customers.router, prefix="/api/customers")

@@ -16,3 +16,6 @@ data_local/
 frontend/node_modules/
 frontend/dist/
 node_modules/
+
+# Daftar password akun hasil manage_users.py seed - JANGAN di-commit
+backend/akun_login.csv

@@ -77,10 +77,10 @@ export default function LockPage() {
     setBusy(true)
     setErr(false)
     // sedikit delay agar spinner terasa responsif
-    setTimeout(() => {
-      const ok = login(u, p)
-      if (!ok) {
-        setErr(true)
+    setTimeout(async () => {
+      const res = await login(u, p)
+      if (!res.ok) {
+        setErr(res.message || true)
         setBusy(false)
         if (cardRef.current) {
           cardRef.current.style.animation = 'none'
@@ -192,7 +192,7 @@ export default function LockPage() {
 
         {err && (
           <div style={{ color: '#ffd7df', fontSize: 12, marginTop: 12, textAlign: 'center', fontWeight: 500 }}>
-            Username atau password salah.
+            {typeof err === 'string' ? err : 'Username atau password salah.'}
           </div>
         )}
 

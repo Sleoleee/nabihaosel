@@ -1,5 +1,3 @@
-import { SPV_TEAM } from '../config/auth'
-
 // Halaman yang DIKUNCI sementara (belum siap): hanya Editor yang bisa membuka (untuk pengembangan);
 // peran lain melihat menu abu-abu bertanda gembok. Hapus dari daftar ini untuk membukanya.
 export const LOCKED_PAGES = ['/reports']
@@ -17,9 +15,7 @@ export function pageAllowed(user, path) {
 // Daftar nama SP yang boleh dilihat user ('all' => null = tanpa batas).
 export function scopeNames(user) {
   if (!user || user.scope === 'all') return null
-  if (user.scope === 'self') return user.self ? [user.self] : []
-  if (user.scope === 'spv') return SPV_TEAM[user.spv] || []
-  return []
+  return user.scopeNames || []          // dihitung server (SPV = anggota timnya, SP = dirinya)
 }
 
 const norm = (v) => (v || '').trim().toLowerCase()

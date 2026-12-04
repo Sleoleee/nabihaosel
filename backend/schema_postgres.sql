@@ -722,3 +722,15 @@ CREATE INDEX IF NOT EXISTS idx_transactions_posting_date ON public.transactions 
 CREATE INDEX IF NOT EXISTS idx_transactions_slp_name ON public.transactions USING btree (slp_name);
 
 CREATE INDEX IF NOT EXISTS idx_transactions_year ON public.transactions USING btree (year);
+
+-- Akun pengguna dashboard (login server-side). Password ter-hash (PBKDF2), tidak pernah disimpan polos.
+CREATE TABLE IF NOT EXISTS public.app_users (
+    username text PRIMARY KEY,
+    password_hash text NOT NULL,
+    role text NOT NULL,
+    name text,
+    spv text,
+    self_name text,
+    aktif boolean DEFAULT true,
+    updated_at timestamp with time zone DEFAULT now()
+);
