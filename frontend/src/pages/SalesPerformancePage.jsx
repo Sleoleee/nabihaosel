@@ -75,7 +75,7 @@ export default function SalesPerformancePage() {
   const g = useGlobalFilters()
   const [data, setData] = useState(null)
   const [mix, setMix] = useState(null)
-  const [trend, setTrend] = useState(null)
+  const [trend, setTrend] = useState(null)   // dipakai kolom MoM leaderboard
   const [loading, setLoading] = useState(true)
   const [chan, setChan] = useState('all')           // org channel filter
   const [spvSel, setSpvSel] = useState([])          // multi (dinamis)
@@ -173,12 +173,7 @@ export default function SalesPerformancePage() {
   const quadrantData = scoped.filter(s=>s.pct!=null && s.growth_yoy!=null)
     .map(s=>({ ...s, x:s.pct, y:s.growth_yoy, z:s.revenue }))
 
-  // Pareto kontribusi
   const byRev = [...scoped].sort((a,b)=>b.revenue-a.revenue)
-  const ptot = byRev.reduce((s,x)=>s+x.revenue,0) || 1
-  let _cum = 0
-  const paretoData = byRev.map(s=>{ _cum += s.revenue; return { name:s.name, revenue:s.revenue, cum:Math.round(_cum/ptot*1000)/10 } })
-  const n80 = (paretoData.findIndex(d=>d.cum>=80)+1) || paretoData.length
 
   // Teams dihitung dari scoped agar ikut filter channel/SPV
   const teamsScoped = useMemo(() => {
@@ -404,49 +399,6 @@ export default function SalesPerformancePage() {
         )}
       </Card>
 
-      {/* Baris 5 — Pareto + Sparklines 12 bulan */}
-      <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:12 }}>
-        <Card style={{ padding:16 }}>
-          <div style={{ fontSize:13, fontWeight:600, marginBottom:4 }}>Pareto Kontribusi Revenue</div>
-          <div style={{ fontSize:10.5, color:'#aaa', marginBottom:8 }}>
-            {byRev.length ? <><b>{n80}</b> orang menyumbang 80% revenue dari total {byRev.length} salesperson.</> : '—'}
-          </div>
-          {loading ? <Skeleton height={220}/> : !paretoData.length ? <div style={{height:220,display:'flex',alignItems:'center',justifyContent:'center',color:'#888',fontSize:13}}>Tidak ada data</div> : (
-            <ResponsiveContainer width="100%" height={230}>
-              <ComposedChart data={paretoData.slice(0,20)}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0"/>
-                <XAxis dataKey="name" tick={false} height={6}/>
-                <YAxis yAxisId="l" tickFormatter={formatRupiahShort} tick={{fontSize:10,fill:'#888'}} width={54}/>
-                <YAxis yAxisId="r" orientation="right" domain={[0,100]} tickFormatter={v=>v+'%'} tick={{fontSize:10,fill:'#888'}} width={38}/>
-                <Tooltip {...tt} formatter={(v,n)=>n==='cum'?`${v}%`:formatRupiah(v)}/>
-                <Bar yAxisId="l" dataKey="revenue" name="Revenue" fill="#fc93a6"/>
-                <Line yAxisId="r" type="monotone" dataKey="cum" name="cum" stroke="#d31137" strokeWidth={2} dot={false}/>
-                <ReferenceLine yAxisId="r" y={80} stroke="#bbb" strokeDasharray="4 4"/>
-              </ComposedChart>
-            </ResponsiveContainer>
-          )}
-        </Card>
-        <Card style={{ padding:16 }}>
-          <div style={{ fontSize:13, fontWeight:600, marginBottom:4 }}>Tren 12 Bulan per Salesperson</div>
-          <div style={{ fontSize:10.5, color:'#aaa', marginBottom:8 }}>Bentuk tren revenue tiap salesperson (top 9).</div>
-          {loading ? <Skeleton height={220}/> : (
-            <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:8 }}>
-              {byRev.slice(0,9).map((s,i)=>{
-                const ser=(trend?.[s.name]||[]).map((v,m)=>({m:MONTHS[m],v}))
-                return (
-                  <div key={i} style={{ border:'1px solid #f0f0f0', borderRadius:6, padding:'6px 8px' }}>
-                    <div style={{ fontSize:10.5, fontWeight:600, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{s.name}</div>
-                    <ResponsiveContainer width="100%" height={40}>
-                      <LineChart data={ser}><Line type="monotone" dataKey="v" stroke="#d31137" strokeWidth={1.5} dot={false}/></LineChart>
-                    </ResponsiveContainer>
-                  </div>
-                )
-              })}
-            </div>
-          )}
-        </Card>
-      </div>
-
       {/* Baris 6 & 7 — Portfolio quality + Mix kategori */}
       <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:12 }}>
         <Card style={{ padding:16 }}>
@@ -487,31 +439,6 @@ export default function SalesPerformancePage() {
           )}
         </Card>
       </div>
-
-      {/* Baris 8 — Action List */}
-      <Card style={{ padding:16 }}>
-        <div style={{ fontSize:13, fontWeight:600, marginBottom:4 }}>Action List per Salesperson</div>
-        <div style={{ fontSize:10.5, color:'#aaa', marginBottom:8 }}>Customer overdue & revenue at risk yang dipegang tiap salesperson.</div>
-        {loading ? <Skeleton height={160}/> : (
-          <div style={{ overflowX:'auto' }}>
-            <table style={{ width:'100%', borderCollapse:'collapse' }}>
-              <thead><tr style={{ borderBottom:'2px solid #f0f0f0' }}>
-                <th style={{...th,textAlign:'left'}}>Salesperson</th><th style={th}>Customer Overdue</th><th style={th}>Revenue at Risk</th><th style={{...th,textAlign:'left'}}>Aksi</th>
-              </tr></thead>
-              <tbody>
-                {[...scoped].filter(s=>s.overdue_customers>0).sort((a,b)=>b.revenue_at_risk-a.revenue_at_risk).slice(0,10).map((s,i)=>(
-                  <tr key={i} style={{ borderBottom:'1px solid #f5f5f5' }}>
-                    <td style={{...td,textAlign:'left',fontWeight:600}}>{s.name}</td>
-                    <td style={td}>{s.overdue_customers}</td>
-                    <td style={{...td,color:'#d31137',fontWeight:600}}>{formatRupiahShort(s.revenue_at_risk)}</td>
-                    <td style={{...td,textAlign:'left'}}><a href="/customers" style={{color:'#d31137',textDecoration:'none',fontSize:11,fontWeight:600}}>Buka daftar customer →</a></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Card>
 
       {drawer && <SalesDrawer s={drawer} channels={channels} onClose={()=>setDrawer(null)} />}
     </div>
