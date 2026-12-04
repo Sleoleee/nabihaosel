@@ -1,8 +1,14 @@
 import { SPV_TEAM } from '../config/auth'
 
+// Halaman yang DIKUNCI sementara (belum siap): hanya Editor yang bisa membuka (untuk pengembangan);
+// peran lain melihat menu abu-abu bertanda gembok. Hapus dari daftar ini untuk membukanya.
+export const LOCKED_PAGES = ['/reports']
+export const isLocked = (path) => LOCKED_PAGES.includes(path)
+
 // Halaman yang boleh dibuka user.
 export function pageAllowed(user, path) {
   if (!user) return false
+  if (isLocked(path)) return !!user.canEdit
   if (path === '/') return user.pages === 'all'           // Overview hanya utk pages:'all'
   if (path.startsWith('/settings') || path === '/upload') return !!user.canEdit
   return true

@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
 import { useAuth } from '../context/Auth'
-import { pageAllowed } from '../auth/access'
+import { pageAllowed, isLocked } from '../auth/access'
 
 const NAV = [
   { to: '/', label: 'Overview' },
@@ -33,15 +33,22 @@ export default function Topbar() {
         <img src="/sync-logo.png" alt="SYNC" style={{ height: 30, width: 'auto', display: 'block' }} />
       </NavLink>
       <nav style={{ display: 'flex', gap: 2, minWidth: 0, overflowX: 'auto', flexShrink: 1 }}>
-        {NAV.filter(({ to }) => pageAllowed(user, to)).map(({ to, label }) => (
-          <NavLink key={to} to={{ pathname: to, search }} end={to === '/'}
+        {NAV.filter(({ to }) => pageAllowed(user, to) || isLocked(to)).map(({ to, label }) => (
+          !pageAllowed(user, to) ? (
+            <span key={to} title="Segera hadir — halaman ini belum dibuka" style={{
+              padding: '6px 13px', borderRadius: 7, color: 'rgba(255,255,255,0.28)', fontSize: 13, fontWeight: 500,
+              whiteSpace: 'nowrap', cursor: 'not-allowed', userSelect: 'none' }}>
+              {label} 🔒
+            </span>
+          ) :
+          <NavLink key={to} to={{ pathname: to, search }} end={to === '/'} title={isLocked(to) ? 'Dikunci untuk pengguna lain (belum siap). Hanya Editor yang bisa membuka.' : undefined}
             style={({ isActive }) => ({
               padding: '6px 13px', borderRadius: 7,
               color: isActive ? '#fff' : 'rgba(255,255,255,0.52)',
               background: isActive ? '#d31137' : 'transparent',
               textDecoration: 'none', fontSize: 13, fontWeight: 500, whiteSpace: 'nowrap',
             })}>
-            {label}
+            {label}{isLocked(to) && <span style={{ fontSize: 10, marginLeft: 5, opacity: 0.8 }}>🔒</span>}
           </NavLink>
         ))}
       </nav>
