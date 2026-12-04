@@ -77,6 +77,33 @@ def main():
     print(f"\n=== Leaderboard (sales-performance) : {len(sp['salespeople'])} baris ===")
     for x in sorted(sp["salespeople"], key=lambda r: -r["revenue"]):
         print(f"   {str(x['slp_name'])[:28]:28} revenue {M(x['revenue']):>9}  target {M(x.get('target') or 0):>9}  aktif={x.get('aktif')}  spv={x.get('spv')}")
+    tot_all = sum(x["revenue"] for x in sp["salespeople"])
+    tp = [x for x in sp["salespeople"] if x["slp_name"] == "Tanpa Pemegang"]
+    print(f"Σ revenue semua baris (= total Customer Dashboard): {M(tot_all)}  ->  SP {M(tot_all - sum(x['revenue'] for x in tp))} + Tanpa Pemegang {M(sum(x['revenue'] for x in tp))}")
+
+    # Revenue per channel: dipegang SP vs Tanpa Pemegang (bulan periode)
+    rc = defaultdict(lambda: [0.0, 0.0])
+    for r in A._fetch_all_rows("agg_salesperson_month", "slp_name,tahun,bulan,channel,revenue", years=[str(Y)]):
+        if int(r["bulan"]) not in months: continue
+        rc[r.get("channel") or "?"][1 if r["slp_name"] == "Tanpa Pemegang" else 0] += float(r.get("revenue") or 0)
+    print("\n=== revenue per channel (periode) : dipegang SP | Tanpa Pemegang ===")
+    for ch, (a1, a2) in sorted(rc.items(), key=lambda x: -sum(x[1])):
+        print(f"   {ch:15} SP {M(a1):>9} | Tanpa Pemegang {M(a2):>9}")
+
+    # Target lain yang tersimpan: Setting Target per branch/toko (settings_target_branch)
+    try:
+        tb = A.get_client().table("settings_target_branch").select("slp_name,branch,tahun,bulan,target").eq("tahun", Y).limit(200000).execute().data or []
+    except Exception as e:
+        tb = []; print(f"\n(settings_target_branch tak terbaca: {e})")
+    tbc = defaultdict(float); tby = 0.0
+    for r in tb:
+        v = float(r.get("target") or 0); tby += v
+        if int(r.get("bulan") or 0) in months: tbc[config.branch_group(r.get("branch"))] += v
+    print(f"\n=== Setting Target per branch (settings_target_branch) {Y}: setahun {M(tby)} ===")
+    for ch, v in sorted(tbc.items(), key=lambda x: -x[1]):
+        print(f"   {ch:15} periode {M(v)}")
+    print(f"\nRINGKAS: target K25 (target_c) setahun {M(tot_year)} + target per branch setahun {M(tby)} = {M(tot_year + tby)}")
+
     miss = [p for p in pa["persons"] if p["slp_name"].strip().lower() not in lb and p["slp_name"].strip().lower() not in lbn]
     print(f"\nPemegang ber-target yang TIDAK ada di Leaderboard: {len(miss)} orang, Σ sisa-gap {M(sum(p['target_sisa'] for p in miss))}")
     for p in miss:
