@@ -437,48 +437,7 @@ export default function SalesPerformancePage() {
         )}
       </Card>
 
-      {/* Baris 6 & 7 — Portfolio quality + Mix kategori */}
-      <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:12 }}>
-        <Card style={{ padding:16 }}>
-          <div style={{ fontSize:13, fontWeight:600, marginBottom:4 }}>Kualitas Portfolio</div>
-          <div style={{ fontSize:10.5, color:'#aaa', marginBottom:8 }}>Membedakan yang menambah customer baru dari yang hanya menjaga customer lama.</div>
-          {loading ? <Skeleton height={240}/> : (
-            <ResponsiveContainer width="100%" height={Math.max(200, sorted.slice(0,12).length*26)}>
-              <BarChart data={sorted.slice(0,12).map(s=>({name:s.name,New:s.customer_new,Repeat:s.customer_repeat,Reactivated:s.customer_reactivated}))} layout="vertical" margin={{left:10}}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0"/>
-                <XAxis type="number" tick={{fontSize:10,fill:'#888'}}/>
-                <YAxis type="category" dataKey="name" width={80} tick={{fontSize:10,fill:'#666'}}/>
-                <Tooltip {...tt}/><Legend wrapperStyle={{fontSize:10}}/>
-                <Bar dataKey="New" stackId="a" fill="#15803d"/><Bar dataKey="Repeat" stackId="a" fill="#9aa7ba"/><Bar dataKey="Reactivated" stackId="a" fill="#f59e0b"/>
-              </BarChart>
-            </ResponsiveContainer>
-          )}
-        </Card>
-        <Card style={{ padding:16 }}>
-          <div style={{ fontSize:13, fontWeight:600, marginBottom:4 }}>Mix Kategori per Salesperson</div>
-          <div style={{ fontSize:10.5, color:'#aaa', marginBottom:8 }}>Komposisi revenue (top 5 kategori). Sorot yang terlalu bergantung 1 kategori.</div>
-          {loading ? <Skeleton height={240}/> : (
-            <div style={{ maxHeight:260, overflowY:'auto', display:'flex', flexDirection:'column', gap:8 }}>
-              {sorted.slice(0,12).map((s,i)=>{
-                const km = (mix?.[s.name])||[]; const tot=km.reduce((a,x)=>a+x.revenue,0)||1
-                const dom = km[0] ? km[0].revenue/tot*100 : 0
-                return (
-                  <div key={i}>
-                    <div style={{ display:'flex', justifyContent:'space-between', fontSize:11, marginBottom:2 }}>
-                      <span>{s.name} {dom>70&&<span style={{color:'#d31137'}} title="terlalu bergantung 1 kategori">⚠</span>}</span>
-                    </div>
-                    <div style={{ display:'flex', height:12, borderRadius:3, overflow:'hidden', background:'#f0f0f0' }}>
-                      {km.map((k,j)=><div key={j} title={`${k.kategori}: ${formatRupiahShort(k.revenue)}`} style={{ width:`${k.revenue/tot*100}%`, background:MIX_COLORS[j%MIX_COLORS.length] }}/>)}
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-          )}
-        </Card>
-      </div>
-
-      {drawer && <SalesDrawer s={drawer} channels={channels} initYear={spYear} onClose={()=>setDrawer(null)} />}
+      {drawer && <SalesDrawer s={drawer} channels={channels} initYear={spYear} mixRows={mix?.[drawer.name]} periodLabel={periodLabel} onClose={()=>setDrawer(null)} />}
     </div>
   )
 }
@@ -554,7 +513,7 @@ function MonthPicker({ avail, selected, onChange }) {
   )
 }
 
-function SalesDrawer({ s, channels, initYear, onClose }) {
+function SalesDrawer({ s, channels, initYear, mixRows, periodLabel, onClose }) {
   const [year, setYear] = useState(initYear || null)
   const [d, setD] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -706,6 +665,35 @@ function SalesDrawer({ s, channels, initYear, onClose }) {
           {kpi.map((x,i)=>(<div key={i} style={{ background:'#f8f8f8', borderRadius:6, padding:'6px 8px' }}>
             <div style={{ fontSize:10, color:'#888' }}>{x[0]}</div><div style={{ fontWeight:600 }}>{x[1]}</div></div>))}
         </div>
+
+        {/* Mix kategori (periode terpilih di halaman) */}
+        {(() => {
+          const km = mixRows || []
+          const tot = Math.max(s.revenue || 0, km.reduce((a,x)=>a+x.revenue,0)) || 0
+          const rest = Math.max(0, tot - km.reduce((a,x)=>a+x.revenue,0))
+          const rows = [...km.map((k,j)=>({ ...k, color: MIX_COLORS[j%MIX_COLORS.length] })), ...(rest>0 ? [{ kategori:'Kategori lain', revenue:rest, color:'#e5e5e5' }] : [])]
+          const top = km[0] && tot ? km[0].revenue/tot*100 : 0
+          return (
+            <div style={{ marginBottom:16 }}>
+              <div style={{ fontSize:13, fontWeight:600, marginBottom:2 }}>Mix kategori</div>
+              <div style={{ fontSize:10.5, color:'#aaa', marginBottom:8 }}>Komposisi omzet per kategori · {periodLabel}. Waspadai bila satu kategori &gt;70% (terlalu bergantung).</div>
+              {!rows.length || !tot ? <div style={{ fontSize:12, color:'#999', padding:'10px 0' }}>Tidak ada data untuk filter ini.</div> : <>
+                {top > 70 && <div style={{ fontSize:11.5, color:'#b45309', background:'#fff7ed', border:'1px solid #fed7aa', borderRadius:6, padding:'6px 9px', marginBottom:8 }}>⚠ {Math.round(top)}% omzet dari <b>{km[0].kategori}</b>. Terlalu bergantung pada satu kategori.</div>}
+                <div style={{ display:'flex', height:10, borderRadius:4, overflow:'hidden', background:'#f0f0f0', marginBottom:8 }}>
+                  {rows.map((k,j)=><div key={j} title={`${k.kategori}: ${formatRupiah(k.revenue)}`} style={{ width:`${k.revenue/tot*100}%`, background:k.color }}/>)}
+                </div>
+                {rows.map((k,j)=>(
+                  <div key={j} style={{ display:'flex', alignItems:'center', gap:8, fontSize:12, padding:'3px 0' }}>
+                    <span style={{ width:9, height:9, borderRadius:2, background:k.color, flexShrink:0 }}/>
+                    <span style={{ flex:1, color: k.kategori==='Kategori lain' ? '#999' : '#333', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{k.kategori}</span>
+                    <span style={{ fontVariantNumeric:'tabular-nums', color:'#555' }}>{formatRupiahShort(k.revenue)}</span>
+                    <span style={{ width:46, textAlign:'right', fontWeight:600, fontVariantNumeric:'tabular-nums' }}>{(k.revenue/tot*100).toFixed(1)}%</span>
+                  </div>
+                ))}
+              </>}
+            </div>
+          )
+        })()}
 
         {/* Grafik capaian MtM */}
         <div style={{ fontSize:13, fontWeight:600, marginBottom:6 }}>Capaian bulanan</div>
