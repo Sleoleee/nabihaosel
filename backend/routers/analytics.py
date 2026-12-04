@@ -259,7 +259,7 @@ def sales_performance(years: Optional[str] = Query(None), channels: Optional[str
     # Value at Risk / Lost = Σ avg belanja per bulan aktif customer followup / hilang.
     dc = _fetch_all_rows("dim_customer", "salesperson_utama,salesperson_history,days_since_last_order,"
                                          "interval_normal_hari,avg_spending_per_month_active")
-    port = defaultdict(lambda: {"pernah":0,"now":0,"aktif":0,"followup":0,"hilang":0,"var":0.0,"lost":0.0})
+    port = defaultdict(lambda: {"pernah":0,"now":0,"aktif":0,"followup":0,"hilang":0,"var":0.0,"lost":0.0,"aktif90":0})
     for c in dc:
         cur = c.get("salesperson_utama")
         ever = {cur} if cur else set()
@@ -270,6 +270,8 @@ def sales_performance(years: Optional[str] = Query(None), channels: Optional[str
         p = port[cur]; p["now"] += 1
         k = config.kondisi_ritme(c.get("days_since_last_order"), c.get("interval_normal_hari"))
         p[k] += 1
+        if status_recency(c.get("days_since_last_order")) == "Aktif":   # transaksi <= 3 bulan (90 hari) terakhir
+            p["aktif90"] += 1
         mon = float(c.get("avg_spending_per_month_active") or 0)
         if k == "followup": p["var"] += mon
         elif k == "hilang": p["lost"] += mon
@@ -311,6 +313,18 @@ def sales_performance(years: Optional[str] = Query(None), channels: Optional[str
             slp_target[nm] += float(r.get("target") or 0)
     use_map_target = bool(slp_target)   # kalau target_c terisi -> target basis mapping
 
+    # Data pembanding Growth AOV: customer yg dilayani tiap SP di periode ini + revenue/nota customer tsb tahun lalu
+    served = defaultdict(set)
+    for r in _fetch_paged("agg_salesperson_customer_month", "slp_name,customer_code,bulan,channel,revenue", year=gyear):
+        if mset and int(r.get("bulan") or 0) not in mset: continue
+        if chs and r.get("channel") not in chs: continue
+        if float(r.get("revenue") or 0) > 0: served[r["slp_name"]].add(r["customer_code"])
+    cust_prev = defaultdict(lambda: [0.0, 0])
+    for r in _fetch_paged("agg_customer_month", "customer_code,bulan,channel,revenue,bills", year=gyear - 1):
+        if mset and int(r.get("bulan") or 0) not in mset: continue
+        if chs and r.get("channel") not in chs: continue
+        x = cust_prev[r["customer_code"]]; x[0] += float(r.get("revenue") or 0); x[1] += int(r.get("bills") or 0)
+
     salespeople = []
     for s, a in agg.items():
         m = match_salesperson(s)
@@ -321,8 +335,14 @@ def sales_performance(years: Optional[str] = Query(None), channels: Optional[str
         target = slp_target.get(s, 0) if use_map_target else btmap.get(s, settings_store.effective_target(s, tmap) if s in tmap else 0)
         rev = round(a["rev"])
         ach_rev = rev if use_map_target else a["rev_tgt"]   # basis pencapaian
-        pf = port.get(s) or {"pernah":0,"now":0,"aktif":0,"followup":0,"hilang":0,"var":0.0,"lost":0.0}
-        aov_prev = (a["rev_prev"] / a["bills_prev"]) if a["bills_prev"] else None
+        pf = port.get(s) or {"pernah":0,"now":0,"aktif":0,"followup":0,"hilang":0,"var":0.0,"lost":0.0,"aktif90":0}
+        # Growth AOV: AOV periode ini (atribusi dia) vs AOV customer YANG SAMA, bulan yg sama tahun lalu
+        # (2025 belum ada pemegang -> pembanding per customer, bukan per atribusi SP).
+        _pv = [0.0, 0]
+        for _c in served.get(s, ()):
+            _x = cust_prev.get(_c)
+            if _x: _pv[0] += _x[0]; _pv[1] += _x[1]
+        aov_prev = (_pv[0] / _pv[1]) if _pv[1] else None
         aov_cur = (rev / a["bills"]) if a["bills"] else None
         salespeople.append({
             "slp_name": s, "name": name, "spv": spv, "org_channel": org_channel,
@@ -334,7 +354,7 @@ def sales_performance(years: Optional[str] = Query(None), channels: Optional[str
             "bills": a["bills"], "aov": round(rev/a["bills"]) if a["bills"] else 0,
             "customers": pf["now"], "customer_new": a["new"],
             "n_pernah": pf["pernah"], "n_dipegang": pf["now"], "n_aktif_r": pf["aktif"],
-            "n_followup": pf["followup"], "n_hilang_r": pf["hilang"],
+            "n_followup": pf["followup"], "n_hilang_r": pf["hilang"], "n_aktif90": pf["aktif90"],
             "value_at_risk": round(pf["var"]), "value_lost": round(pf["lost"]),
             "aov_prev": round(aov_prev) if aov_prev else None,
             "aov_growth": round((aov_cur - aov_prev) / aov_prev * 100, 1) if (aov_prev and aov_cur) else None,
@@ -363,22 +383,23 @@ def sales_performance(years: Optional[str] = Query(None), channels: Optional[str
     # Fallback ke n_aktif/total (90 hari) kalau retensi_aktif belum ada di cache.
     for s in salespeople:
         nc = s.get("n_customer_portfolio") or 0
-        # % customer aktif (sesuai ritme) = aktif ÷ dipegang saat ini — dihitung live, satu definisi.
-        s["pct_active"] = round(s["n_aktif_r"] / s["n_dipegang"] * 100, 1) if s.get("n_dipegang") else None
+        # % customer aktif = customer dipegang yg masih transaksi dlm 3 bulan (90 hari) terakhir ÷ dipegang.
+        s["pct_active"] = round(s["n_aktif90"] / s["n_dipegang"] * 100, 1) if s.get("n_dipegang") else None
     scored = [s for s in salespeople
               if not s["is_non_person"] and s["slp_name"] != "Tanpa Pemegang"
               and s.get("target") and s.get("pct") is not None]
-    aovs = sorted(s["aov"] for s in scored)
-    Ns = len(scored)
+    AOV_GROWTH_MAX = 10.0   # growth AOV >= 10% -> skor penuh (acuan sementara)
     for s in salespeople:
         s["score"] = s["score_ach"] = s["score_active"] = s["score_aov"] = s["grade"] = None
     for s in scored:
         sa   = max(0.0, min(s["pct"], 100.0))                       # ketercapaian (cap 100)
         sact = max(0.0, min(s.get("pct_active") or 0.0, 100.0))     # % active customers
-        below = sum(1 for a in aovs if a < s["aov"]); equal = sum(1 for a in aovs if a == s["aov"])
-        saov = ((below + equal / 2) / Ns * 100) if Ns else 0.0      # AOV persentil
-        comp = 0.5 * sa + 0.3 * sact + 0.2 * saov
-        s["score_ach"], s["score_active"], s["score_aov"] = round(sa, 1), round(sact, 1), round(saov, 1)
+        g = s.get("aov_growth")                                     # growth AOV (%), 0..10% -> 0..100
+        saov = None if g is None else max(0.0, min(g / AOV_GROWTH_MAX * 100, 100.0))
+        # tanpa pembanding tahun lalu -> komponen AOV tak dinilai, bobot dibagi ke 2 komponen lain
+        comp = (0.5 * sa + 0.3 * sact + 0.2 * saov) if saov is not None else (0.5 * sa + 0.3 * sact) / 0.8
+        s["score_ach"], s["score_active"] = round(sa, 1), round(sact, 1)
+        s["score_aov"] = round(saov, 1) if saov is not None else None
         s["score"] = round(comp, 1)
         s["grade"] = "A" if comp >= 80 else "B" if comp >= 65 else "C" if comp >= 50 else "D"
         s["score_weights"] = {"ach": 50, "active": 30, "aov": 20}

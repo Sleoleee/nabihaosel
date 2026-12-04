@@ -131,8 +131,10 @@ export default function SalesPerformancePage() {
       if (!p || p.target_sisa == null) return s
       const target = p.target_sisa, pct = p.pct_sisa
       const score_ach = pct == null ? null : Math.max(0, Math.min(pct, 100))
-      const score = (score_ach != null && s.score_active != null && s.score_aov != null)
-        ? Math.round((0.5 * score_ach + 0.3 * s.score_active + 0.2 * s.score_aov) * 10) / 10 : s.score
+      // Growth AOV tanpa pembanding tahun lalu -> tak dinilai, bobotnya dibagi ke 2 komponen lain (sama dgn backend)
+      const score = (score_ach != null && s.score_active != null)
+        ? Math.round((s.score_aov != null ? (0.5 * score_ach + 0.3 * s.score_active + 0.2 * s.score_aov)
+                                          : (0.5 * score_ach + 0.3 * s.score_active) / 0.8) * 10) / 10 : s.score
       const grade = score == null ? s.grade : (score >= 80 ? 'A' : score >= 65 ? 'B' : score >= 50 ? 'C' : 'D')
       return { ...s, target, pct, gap: Math.max(0, Math.round(target - (p.revenue ?? s.revenue))), score_ach, score, grade }
     })
@@ -404,7 +406,7 @@ export default function SalesPerformancePage() {
                 <Hdr label="Value Lost" extra={sel('value_lost')} info="Σ rata-rata belanja per bulan aktif dari customer Hilang. Omzet per bulan yang sudah hilang." />
                 <Hdr label="New" info="Customer yang transaksi PERTAMA sepanjang sejarahnya jatuh di periode ini." />
                 <Hdr label="Lama Aktif (bln)" info="Tenure: jumlah bulan sejak transaksi pertama salesperson sampai bulan data terakhir." />
-                <Hdr label="% Aktif" extra={sel('pct_active')} info="Aktif ÷ Dipegang. % customer yang masih belanja sesuai ritmenya. Komponen skor (bobot 30%)." />
+                <Hdr label="% Aktif" extra={sel('pct_active')} info="% customer dipegang yang masih bertransaksi dalam 3 bulan (90 hari) terakhir. Komponen skor (bobot 30%). Catatan: kolom Aktif/Follow Up/Hilang memakai siklus beli tiap customer." />
               </tr></thead>
               <tbody>
                 {sorted.map((s,i)=>(
@@ -560,7 +562,7 @@ function SalesDrawer({ s, channels, initYear, mixRows, periodLabel, onClose }) {
     ['Revenue', formatRupiahShort(s.revenue)], ['Target', s.target?formatRupiahShort(s.target):'-'],
     ['% Ach', s.pct!=null?`${s.pct}%`:'-'], ['Gap', s.gap!=null?formatRupiahShort(s.gap):'-'],
     ['Bills', formatNumber(s.bills)], ['Growth AOV', s.aov_growth!=null?`${s.aov_growth>0?'▲':'▼'}${Math.abs(s.aov_growth)}%`:'-'],
-    ['Customer', `${s.n_aktif_r??'?'}/${s.n_dipegang??'?'} aktif`], ['% Customer Aktif', s.pct_active!=null?`${s.pct_active}%`:'-'],
+    ['Customer aktif (≤3 bln)', `${s.n_aktif90??'?'}/${s.n_dipegang??'?'}`], ['% Customer Aktif', s.pct_active!=null?`${s.pct_active}%`:'-'],
   ]
 
   // --- Matriks revenue: customer (baris) × bulan (kolom) ---
@@ -647,11 +649,12 @@ function SalesDrawer({ s, channels, initYear, mixRows, periodLabel, onClose }) {
                 <div style={{ fontSize:20, fontWeight:800, lineHeight:1 }}>{s.grade}</div>
                 <div style={{ fontSize:11 }}>{s.score}</div>
               </div>
-              <div style={{ fontSize:11, color:'#777' }}>Skor komposit 0–100<br/>Ketercapaian 50% · % Customer Aktif 30% · AOV 20%</div>
+              <div style={{ fontSize:11, color:'#777' }}>Skor komposit 0–100<br/>Ketercapaian 50% · % Customer Aktif 30% · Growth AOV 20%</div>
             </div>
             <Bar3 label="Ketercapaian (vs target)" val={s.score_ach} raw={s.pct!=null?`${s.pct}%`:null} />
-            <Bar3 label="% Customer Aktif (sesuai ritme)" val={s.score_active} raw={s.pct_active!=null?`${s.pct_active}%`:null} />
-            <Bar3 label="AOV (persentil antar-SP)" val={s.score_aov} raw={formatRupiahShort(s.aov)} />
+            <Bar3 label="% Customer Aktif (transaksi ≤3 bln)" val={s.score_active} raw={s.pct_active!=null?`${s.pct_active}%`:null} />
+            <Bar3 label="Growth AOV (penuh di ≥10%)" val={s.score_aov}
+              raw={s.aov_growth!=null ? `${s.aov_growth>0?'+':''}${s.aov_growth}% vs thn lalu` : 'tak dinilai: tanpa data thn lalu'} />
           </div>
         ) : (
           <div style={{ background:'#f8f8f8', borderRadius:10, padding:'10px 12px', marginBottom:14, fontSize:11.5, color:'#888' }}>
