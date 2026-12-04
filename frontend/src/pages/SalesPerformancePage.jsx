@@ -195,6 +195,17 @@ export default function SalesPerformancePage() {
 
   const byRev = [...scoped].sort((a,b)=>b.revenue-a.revenue)
 
+  // Matriks salesperson × bulan (data tren 12 bulan tahun terpilih; total = bulan periode terpilih)
+  const slpMatrix = useMemo(() => {
+    const inP = (mi) => !selMonths || selMonths.includes(mi + 1)
+    const rows = scoped.map(s => {
+      const months = (trend?.[s.name] || Array(12).fill(0)).map(v => v || 0)
+      return { s, months, total: months.reduce((a, v, i) => a + (inP(i) ? v : 0), 0) }
+    }).filter(r => r.months.some(v => v > 0)).sort((a, b) => b.total - a.total)
+    const monthTotals = Array.from({ length: 12 }, (_, i) => rows.reduce((a, r) => a + r.months[i], 0))
+    return { rows, monthTotals, grand: rows.reduce((a, r) => a + r.total, 0) }
+  }, [scoped, trend, selMonths])
+
   // Teams dihitung dari scoped agar ikut filter channel/SPV
   const teamsScoped = useMemo(() => {
     const m = {}
@@ -320,6 +331,19 @@ export default function SalesPerformancePage() {
           </>
           )
         })()}
+      </Card>
+
+      {/* Baris 2.5 — Matriks revenue salesperson × bulan */}
+      <Card style={{ padding:16 }}>
+        <div style={{ display:'flex', justifyContent:'space-between', alignItems:'flex-start', gap:12, marginBottom:8 }}>
+          <div>
+            <div style={{ fontSize:13, fontWeight:600, marginBottom:2 }}>Revenue per Salesperson × Bulan · {spYear}</div>
+            <div style={{ fontSize:10.5, color:'#aaa' }}>Baca per baris untuk melihat naik-turun tiap salesperson; makin pekat makin besar. Bulan di luar periode terpilih dibuat pudar. Klik nama untuk detail.</div>
+          </div>
+          {slpMatrix.rows.length > 0 && <button onClick={()=>downloadCSV(slpMatrix.rows.map(r=>({ Salesperson:r.s.name, SPV:r.s.spv||'-', ...Object.fromEntries(MONTHS.map((m,i)=>[m, r.months[i]])), Total_Periode:r.total })), `revenue_salesperson_bulan_${spYear}.csv`)}
+            style={{ ...selStyle, fontSize:12, whiteSpace:'nowrap' }}>⬇ Export CSV</button>}
+        </div>
+        {loading ? <Skeleton height={260}/> : <SalespersonMatrix data={slpMatrix} dimMonths={selMonths} onPick={setDrawer} />}
       </Card>
 
       {/* Baris 3.5 — Top 3 penyumbang revenue & top 3 pencapaian target */}
@@ -455,6 +479,50 @@ export default function SalesPerformancePage() {
       </div>
 
       {drawer && <SalesDrawer s={drawer} channels={channels} initYear={spYear} onClose={()=>setDrawer(null)} />}
+    </div>
+  )
+}
+
+function SalespersonMatrix({ data, dimMonths, onPick }) {
+  const { rows, monthTotals, grand } = data
+  if (!rows.length) return <div style={{ color:'#999', fontSize:12, padding:'24px 0', textAlign:'center' }}>Tidak ada data untuk filter ini.</div>
+  const sel = new Set((dimMonths||[]).map(Number))
+  const faded = (mi) => sel.size > 0 && !sel.has(mi+1)
+  const maxCell = Math.max(1, ...rows.flatMap(r => r.months))
+  const th = { position:'sticky', top:0, zIndex:2, background:'#f4f4f5', padding:'7px 8px', fontSize:10.5, fontWeight:700, color:'#666', textAlign:'right', whiteSpace:'nowrap' }
+  const nameCol = { position:'sticky', left:0, zIndex:1, background:'#fff', padding:'6px 10px', fontSize:11.5, whiteSpace:'nowrap', maxWidth:220, overflow:'hidden', textOverflow:'ellipsis', borderRight:'1px solid #eee' }
+  const cell = { padding:'6px 8px', fontSize:11.5, textAlign:'right', fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap' }
+  const foot = { position:'sticky', bottom:0, background:'#1a1a1a', color:'#fff', padding:'7px 8px', fontSize:11, fontWeight:600, textAlign:'right', fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap' }
+  return (
+    <div style={{ overflow:'auto', maxHeight:520, border:'1px solid #eee', borderRadius:10 }}>
+      <table style={{ borderCollapse:'separate', borderSpacing:0, width:'100%' }}>
+        <thead><tr>
+          <th style={{ ...th, left:0, zIndex:3, textAlign:'left' }}>Salesperson</th>
+          {MONTHS.map((mo,i)=><th key={i} style={{ ...th, opacity:faded(i)?0.35:1 }}>{mo}</th>)}
+          <th style={{ ...th, color:'#d31137' }}>Total periode</th>
+        </tr></thead>
+        <tbody>
+          {rows.map((r,ri)=>(
+            <tr key={ri}>
+              <td style={{ ...nameCol, borderTop:'1px solid #f5f5f5' }} title={`${r.s.name}${r.s.spv?` · ${r.s.spv}`:''}`}>
+                <span onClick={()=>onPick(r.s)} style={{ cursor:'pointer', color:'#d31137', fontWeight:600 }}>{r.s.name}</span>
+                {r.s.spv && <span style={{ color:'#aaa', fontSize:10, marginLeft:6 }}>{r.s.spv.replace('SPV ','')}</span>}
+              </td>
+              {r.months.map((v,mi)=>{
+                const a = v>0 ? 0.06 + 0.5*(v/maxCell) : 0
+                return <td key={mi} title={v>0?formatRupiah(v):'0'} style={{ ...cell, borderTop:'1px solid #f5f5f5', opacity:faded(mi)?0.3:1,
+                  background: v>0?`rgba(211,17,55,${a})`:'transparent', color: v>0?'#222':'#ddd' }}>{v>0?formatRupiahShort(v):'–'}</td>
+              })}
+              <td style={{ ...cell, borderTop:'1px solid #f5f5f5', fontWeight:700, background:'#fafafa' }} title={formatRupiah(r.total)}>{formatRupiahShort(r.total)}</td>
+            </tr>
+          ))}
+        </tbody>
+        <tfoot><tr>
+          <td style={{ ...foot, left:0, zIndex:3, textAlign:'left', padding:'7px 10px', fontWeight:700 }}>Total / bulan</td>
+          {monthTotals.map((v,i)=><td key={i} title={formatRupiah(v)} style={{ ...foot, opacity:faded(i)?0.45:1 }}>{v>0?formatRupiahShort(v):'–'}</td>)}
+          <td title={formatRupiah(grand)} style={{ ...foot, background:'#d31137', fontWeight:700 }}>{formatRupiahShort(grand)}</td>
+        </tr></tfoot>
+      </table>
     </div>
   )
 }
