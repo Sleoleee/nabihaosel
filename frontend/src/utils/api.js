@@ -25,6 +25,7 @@ export const getSpTargets = (tahun) => api.get('/api/settings/sp-targets', { par
 export const saveSpTargets = (rows) => api.post('/api/settings/sp-targets', { rows }).then(r => r.data)
 export const spScan = (name) => api.get('/api/settings/sp-scan', { params: { name } }).then(r => r.data)
 
+export const getSalesMonths = (year) => api.get('/api/analytics/sales-months', { params: { year } }).then(r => r.data)
 export const getSalespersonMonths = (slp, year, channels) => api.get('/api/analytics/salesperson-months', { params: { slp, year, channels } }).then(r => r.data)
 export const getCustomerFilterOptions = () => api.get('/api/analytics/customer-filter-options').then(r => r.data)
 export const getCustomerExport = (p) => api.get('/api/analytics/customer-export', { params: p, timeout: 120000 }).then(r => r.data)

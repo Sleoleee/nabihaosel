@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
+import { useLocation } from 'react-router-dom'
 import { useGlobalFilters } from '../context/GlobalFilters'
 
 const MONTHS = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des']
@@ -34,9 +35,13 @@ function MultiDropdown({ label, options, selected, onToggle }) {
   )
 }
 
+// Page yang punya filter periode sendiri -> filter global disembunyikan (tidak berlaku di sana).
+const OWN_FILTER_PAGES = ['/sales']
+
 export default function GlobalFilterBar() {
   const g = useGlobalFilters()
-  if (!g) return null
+  const { pathname } = useLocation()
+  if (!g || OWN_FILTER_PAGES.includes(pathname)) return null
   const chips = [
     ...g.years.map(y => ({ k: 'years', v: y, label: y })),
     ...(g.channelLock ? [] : g.channels.map(c => ({ k: 'channels', v: c, label: c }))),

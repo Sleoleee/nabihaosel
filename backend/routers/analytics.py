@@ -185,11 +185,33 @@ def _fetch_all_rows(table, cols, years=None):
     return q.execute().data or []
 
 
+def _month_set(months):
+    """'1,2,10' -> {1,2,10}; kosong -> None (= semua bulan)."""
+    ms = {int(m) for m in _csv(months) if str(m).strip().isdigit() and 1 <= int(m) <= 12}
+    return ms or None
+
+
+@router.get("/sales-months")
+def sales_months(year: Optional[int] = Query(None)):
+    """Tahun & bulan yang punya data salesperson (untuk filter periode Sales Performance)."""
+    rows = _fetch_all_rows("agg_salesperson_month", "tahun,bulan,revenue")
+    have = defaultdict(set)
+    for r in rows:
+        if float(r.get("revenue") or 0):
+            have[int(r["tahun"])].add(int(r.get("bulan") or 0))
+    years = sorted(have, reverse=True)
+    y = year or (years[0] if years else None)
+    return {"years": years, "year": y, "months": sorted(have.get(y, set()) - {0})}
+
+
 @router.get("/sales-performance")
-def sales_performance(years: Optional[str] = Query(None), channels: Optional[str] = Query(None)):
+def sales_performance(years: Optional[str] = Query(None), channels: Optional[str] = Query(None),
+                      months: Optional[str] = Query(None)):
     """Metrik per salesperson dari agg_salesperson_month + dim_customer + target.
-    Selalu hitung YoY (tahun terpilih vs tahun-1). Frontend menyaring per scope."""
+    Selalu hitung YoY (tahun terpilih vs tahun-1, BULAN YANG SAMA). Frontend menyaring per scope.
+    months: periode bulan -> revenue, target, % achievement, gap & skor hanya bulan tsb."""
     yrs = [int(y) for y in _csv(years)]
+    mset = _month_set(months)
     if not yrs:
         rows0 = _fetch_all_rows("agg_salesperson_month", "tahun")
         yrs = sorted({int(r["tahun"]) for r in rows0}) or [2026]
@@ -205,11 +227,18 @@ def sales_performance(years: Optional[str] = Query(None), channels: Optional[str
 
     sel = set(yrs)
     tgt_months = settings_store.get_target_months(yrs)   # bulan yang punya target (achievement scope)
+    if mset:
+        tgt_months = set(tgt_months) & mset
     months_present = set()   # (tahun,bulan) di periode terpilih -> jumlah bulan
+    months_available = sorted({int(r.get("bulan") or 0) for r in asp
+                               if int(r["tahun"]) == max(yrs) and float(r.get("revenue") or 0)} - {0})
     agg = defaultdict(lambda: {"rev":0.0,"rev_prev":0.0,"rev_tgt":0.0,"bills":0,
                                "new":0,"repeat":0,"react":0,"rev_new":0.0})
     for r in asp:
-        y = int(r["tahun"]); s = r["slp_name"]; a = agg[s]
+        y = int(r["tahun"]); s = r["slp_name"]
+        if mset and int(r.get("bulan") or 0) not in mset:
+            continue
+        a = agg[s]
         rev = float(r.get("revenue") or 0)
         if y in sel:
             b = int(r.get("bulan") or 0)
@@ -264,6 +293,8 @@ def sales_performance(years: Optional[str] = Query(None), channels: Optional[str
     slp_target = defaultdict(float)
     for r in _fetch_all_rows("target_c", "kode_c,tahun,bulan,target"):
         if int(r["tahun"]) != gyear:
+            continue
+        if mset and int(r["bulan"]) not in mset:
             continue
         nm = _hold(r["kode_c"], gyear, int(r["bulan"]))
         if nm:
@@ -350,6 +381,7 @@ def sales_performance(years: Optional[str] = Query(None), channels: Optional[str
 
     return {"salespeople": salespeople, "teams": teams, "group_year": gyear,
             "n_months": len(months_present) or 1,
+            "months_available": months_available, "months": sorted(mset) if mset else None,
             "grand_total_revenue": round(sum(s["revenue"] for s in salespeople))}
 
 
@@ -778,13 +810,16 @@ def sales_trend(years: Optional[str] = Query(None), channels: Optional[str] = Qu
 
 
 @router.get("/sales-mix")
-def sales_mix(years: Optional[str] = Query(None), channels: Optional[str] = Query(None)):
+def sales_mix(years: Optional[str] = Query(None), channels: Optional[str] = Query(None),
+              months: Optional[str] = Query(None)):
     """Mix kategori per salesperson (100% stacked)."""
-    yrs = _csv(years); chs = _csv(channels)
-    rows = _fetch_all_rows("agg_salesperson_category_month", "slp_name,kategori,channel,revenue",
+    yrs = _csv(years); chs = _csv(channels); mset = _month_set(months)
+    rows = _fetch_all_rows("agg_salesperson_category_month", "slp_name,kategori,bulan,channel,revenue",
                            years=yrs or None)
     if chs:
         rows = [r for r in rows if r.get("channel") in chs]
+    if mset:
+        rows = [r for r in rows if int(r.get("bulan") or 0) in mset]
     mix = defaultdict(lambda: defaultdict(float))
     for r in rows:
         mix[r["slp_name"]][r.get("kategori") or "Lainnya"] += float(r.get("revenue") or 0)
@@ -1146,7 +1181,8 @@ def _fetch_paged(table, cols, year=None):
 
 
 @router.get("/pos-achievement")
-def pos_achievement(year: Optional[int] = Query(None), channels: Optional[str] = Query(None)):
+def pos_achievement(year: Optional[int] = Query(None), channels: Optional[str] = Query(None),
+                    months: Optional[str] = Query(None)):
     """FASE 3: pencapaian per Kode C (pos) & per orang, dari mapping + target_c.
     Target menempel ke POS. Achievement per pos (lanjut) + per orang (angka sendiri).
     'changes' = bulan terjadi pergantian salesperson (utk penanda di line chart)."""
@@ -1156,6 +1192,8 @@ def pos_achievement(year: Optional[int] = Query(None), channels: Optional[str] =
         year = max([int(r["tahun"]) for r in yl], default=2026)
     # Target per Kode C berasal dari file K25 -> pencapaian selalu dibanding revenue K25.
     chs = {"K25"}
+    # Periode: hanya bulan terpilih yang dihitung (revenue, target, sisa gap Opsi A).
+    mset = _month_set(months) or set(range(1, 13))
 
     c2 = {}
     for r in _fetch_paged("map_customer_c", "customer_code,kode_c,valid_to"):
@@ -1226,9 +1264,11 @@ def pos_achievement(year: Optional[int] = Query(None), channels: Optional[str] =
                    for m in range(2, 13) if hb[m] and hb[m - 1] and hb[m] != hb[m - 1]]
         # Satu basis utk label & bar: SPV yang memegang pos DI BULAN ITU (fallback SPV saat ini).
         # Bulan tanpa pemegang SP -> 'none' (tidak dihitung ke pencapaian).
-        cur_sp = holder_now(kc); full_t = sum(tgt[kc].values())
+        cur_sp = holder_now(kc); full_t = sum(t for mm, t in tgt[kc].items() if mm in mset)
         months = []; tr = tt = tn = 0.0
         for m in range(1, 13):
+            if m not in mset:
+                continue
             rv = rev[kc].get(m, 0.0); tg = tgt[kc].get(m, 0.0)
             if rv == 0 and tg == 0:
                 continue
@@ -1255,12 +1295,16 @@ def pos_achievement(year: Optional[int] = Query(None), channels: Optional[str] =
         # (revenue di bulan tanpa pemegang tidak mengurangi sisa gap)
         cum = 0.0; prev_h = None
         for m in range(1, 13):
+            if m not in mset:
+                continue
             h = hb[m]; rv = rev[kc].get(m, 0.0)
             if h and h != prev_h:
                 person_a[h] += max(full_t - cum, 0.0)
                 prev_h = h
             if h:
                 cum += rv
+        if not months:
+            continue   # pos tanpa revenue & target di periode terpilih
         pos.append({"kode_c": kc, "salesperson_now": holder_now(kc), "spv_now": spv_now(kc),
                     "total_revenue": round(tr), "total_target": round(tt), "revenue_unassigned": round(tn),
                     "pct": round(tr / tt * 100, 1) if tt else None,

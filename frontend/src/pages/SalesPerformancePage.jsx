@@ -9,13 +9,13 @@ import { formatRupiah, formatRupiahShort, formatNumber } from '../utils/format'
 import { useGlobalFilters } from '../context/GlobalFilters'
 import { useAuth } from '../context/Auth'
 import { filterSalespeople, spvAllowed } from '../auth/access'
-import { getSalesPerformance, getSalesMix, getSalesTrend, getSalespersonMonths, getPosAchievement } from '../utils/api'
+import { getSalesPerformance, getSalesMix, getSalesTrend, getSalespersonMonths, getPosAchievement, getSalesMonths } from '../utils/api'
 
 const MONTHS = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des']
-function momOf(series) {
+function momOf(series, upto = 12) {
   if (!series) return null
   let last = -1
-  for (let i = 11; i >= 0; i--) { if (series[i] > 0) { last = i; break } }
+  for (let i = Math.min(11, upto - 1); i >= 0; i--) { if (series[i] > 0) { last = i; break } }
   if (last <= 0 || !(series[last-1] > 0)) return null
   return Math.round((series[last] - series[last-1]) / series[last-1] * 1000) / 10
 }
@@ -86,17 +86,39 @@ export default function SalesPerformancePage() {
   const [drawer, setDrawer] = useState(null)        // salesperson row dipilih
   const [pa, setPa] = useState(null)                // pos-achievement (Opsi A + stacked SPV)
 
-  const years = g?.years?.join(',') || undefined
-  const channels = g?.channels?.join(',') || undefined
-  const paYear = g?.years?.length === 1 ? g.years[0] : undefined   // pos-achievement per 1 tahun
+  // ---- Filter khusus page ini (filter global disembunyikan di /sales) ----
+  // Tahun: SATU saja (target per tahun). Periode: bulan yang dihitung; target ikut dipotong ke bulan yg sama.
+  // Channel: hanya kunci hak akses (K25 utk Manager/SPV/SP); pilihan channel lain lewat filter lokal.
+  const [spYear, setSpYear] = useState(null)
+  const [period, setPeriod] = useState('ytd')        // 'full' | 'ytd' | 'last' | 'custom'
+  const [customM, setCustomM] = useState([])         // bulan pilihan manual (angka)
+  const [mInfo, setMInfo] = useState(null)           // {years, year, months}
+  useEffect(() => { getSalesMonths(spYear || undefined).then(r => { setMInfo(r); if (!spYear && r?.year) setSpYear(r.year) }).catch(()=>setMInfo(null)) }, [spYear])
+  const availM = mInfo?.year === spYear ? (mInfo?.months || []) : []
+  const lastM = availM.length ? Math.max(...availM) : null
+  const selMonths = useMemo(() => {
+    if (period === 'full' || !lastM) return null
+    if (period === 'ytd') return Array.from({ length: lastM }, (_, i) => i + 1)
+    if (period === 'last') return [lastM]
+    return customM.length ? [...customM].sort((a,b)=>a-b) : null
+  }, [period, lastM, customM])
+  const years = spYear ? String(spYear) : undefined
+  const months = selMonths ? selMonths.join(',') : undefined
+  const channels = g?.channelLock || undefined
+  const paYear = spYear || undefined
+  const periodLabel = !selMonths ? `Jan–Des ${spYear||''}`
+    : selMonths.length === 1 ? `${MONTHS[selMonths[0]-1]} ${spYear}`
+    : (selMonths.every((m,i)=>i===0||m===selMonths[i-1]+1) ? `${MONTHS[selMonths[0]-1]}–${MONTHS[selMonths[selMonths.length-1]-1]} ${spYear}`
+       : `${selMonths.map(m=>MONTHS[m-1]).join(', ')} ${spYear}`)
+  const ready = !!(g?.ready && spYear && mInfo?.year === spYear)
 
   useEffect(() => {
-    if (!g?.ready) return
+    if (!ready) return
     setLoading(true)
-    Promise.all([getSalesPerformance({ years, channels }), getSalesMix({ years, channels }), getSalesTrend({ years, channels })])
+    Promise.all([getSalesPerformance({ years, channels, months }), getSalesMix({ years, channels, months }), getSalesTrend({ years, channels })])
       .then(([d, m, t]) => { setData(d); setMix(m); setTrend(t) }).catch(()=>{}).finally(()=>setLoading(false))
-    getPosAchievement({ year: paYear, channels }).then(setPa).catch(()=>setPa(null))
-  }, [g?.ready, years, channels, paYear])
+    getPosAchievement({ year: paYear, channels, months }).then(setPa).catch(()=>setPa(null))
+  }, [ready, years, channels, paYear, months])
 
   const { user } = useAuth()
   const _norm = (v) => (v || '').trim().toLowerCase()
@@ -183,7 +205,7 @@ export default function SalesPerformancePage() {
       .sort((a,b)=>(a.team==='Tanpa SPV')-(b.team==='Tanpa SPV') || b.revenue-a.revenue)
   }, [scoped])
 
-  // Top 3 penyumbang revenue & top 3 pencapaian target tahunan
+  // Top 3 penyumbang revenue & top 3 pencapaian target periode
   const top3Rev = byRev.slice(0,3)
   const top3Pct = scoped.filter(s=>s.target).sort((a,b)=>(b.pct||0)-(a.pct||0)).slice(0,3)
 
@@ -216,6 +238,19 @@ export default function SalesPerformancePage() {
     <div style={{ display:'flex', flexDirection:'column', gap:12 }}>
       {/* filter lokal */}
       <div style={{ display:'flex', gap:8, alignItems:'center', flexWrap:'wrap' }}>
+        <span style={{ fontSize:11, fontWeight:700, color:'#888' }}>PERIODE</span>
+        <select style={{ ...selStyle, fontWeight:600 }} value={spYear||''} onChange={e=>{ setSpYear(Number(e.target.value)); setCustomM([]) }}>
+          {(mInfo?.years||[]).map(y=><option key={y} value={y}>{y}</option>)}
+        </select>
+        <select style={{ ...selStyle, fontWeight:600 }} value={period} onChange={e=>setPeriod(e.target.value)}>
+          <option value="ytd">{lastM ? `YTD (Jan–${MONTHS[lastM-1]})` : 'YTD'}</option>
+          <option value="last">{lastM ? `Bulan terakhir (${MONTHS[lastM-1]})` : 'Bulan terakhir'}</option>
+          <option value="full">Setahun penuh (Jan–Des)</option>
+          <option value="custom">Pilih bulan…</option>
+        </select>
+        {period === 'custom' && <MonthPicker avail={availM} selected={customM} onChange={setCustomM} />}
+        {g?.channelLock && <span title="Channel dikunci sesuai hak akses Anda" style={{ fontSize:12, padding:'4px 9px', borderRadius:6, background:'#f1f1f2', color:'#555' }}>🔒 {g.channelLock}</span>}
+        <span style={{ width:1, height:20, background:'#e5e5e5', margin:'0 4px' }} />
         <span style={{ fontSize:11, fontWeight:700, color:'#888' }}>FILTER SALES</span>
         <select style={selStyle} value={chan} onChange={e=>{ setChan(e.target.value); setSpvSel([]) }}>
           <option value="all">Semua channel</option>
@@ -231,13 +266,16 @@ export default function SalesPerformancePage() {
         </label>
         <input placeholder="🔍 cari nama" value={search} onChange={e=>setSearch(e.target.value)} style={{ ...selStyle, width:150 }}/>
       </div>
+      <div style={{ fontSize:11.5, color:'#888', marginTop:-4 }}>
+        Menampilkan <b style={{ color:'#444' }}>{periodLabel}</b> · revenue, target, % achievement, gap & skor dihitung untuk bulan-bulan ini saja (target ikut dipotong ke bulan yang sama) · Growth YoY = vs bulan yang sama tahun lalu.
+      </div>
 
       {/* Baris 1 — KPI */}
       <div style={{ display:'grid', gridTemplateColumns:'repeat(5,1fr)', gap:12 }}>
         {loading ? [1,2,3,4,5].map(i=><SkeletonCard key={i} style={{height:92}}/>) : <>
           <KpiCard title="TOTAL REVENUE TIM" value={formatRupiahShort(totRev)} sub={`${scoped.length} salesperson`} />
-          <KpiCard title="% ACHIEVEMENT TAHUNAN" value={totTgt?`${(totRev/totTgt*100).toFixed(1)}%`:'—'} sub={totTgt?`target ${formatRupiahShort(totTgt)}`:'tanpa target'} accent={totTgt?pctColor(totRev/totTgt*100):null} />
-          <KpiCard title="GAP KE TARGET TAHUNAN" value={totTgt?formatRupiahShort(Math.max(0,totTgt-totRev)):'—'} sub={totTgt&&totRev<totTgt?`kurang untuk capai target`:'target tercapai'} accent="#d31137" />
+          <KpiCard title="% ACHIEVEMENT PERIODE" value={totTgt?`${(totRev/totTgt*100).toFixed(1)}%`:'—'} sub={totTgt?`target ${formatRupiahShort(totTgt)}`:'tanpa target'} accent={totTgt?pctColor(totRev/totTgt*100):null} />
+          <KpiCard title="GAP KE TARGET PERIODE" value={totTgt?formatRupiahShort(Math.max(0,totTgt-totRev)):'—'} sub={totTgt&&totRev<totTgt?`kurang untuk capai target`:'target tercapai'} accent="#d31137" />
           <KpiCard title="MENCAPAI TARGET" value={withT.length?`${achieved} dari ${withT.length}`:'—'} sub="salesperson ≥100%" />
           <KpiCard title="AVG / SP / MONTH" value={formatRupiahShort(meanMonth)} sub={`median ${formatRupiahShort(medianMonth)} · ${nMonths} bln`} />
         </>}
@@ -246,7 +284,7 @@ export default function SalesPerformancePage() {
       {/* Baris 2 — Target vs Actual per SPV (stacked: pemegang sebelumnya vs sekarang) */}
       <Card style={{ padding:16 }}>
         <div style={{ fontSize:13, fontWeight:600, marginBottom:4 }}>{isSelfScope ? 'Target vs Actual — Pos Saya' : 'Target vs Actual per SPV'}</div>
-        <div style={{ fontSize:10.5, color:'#aaa', marginBottom:10 }}>{isSelfScope ? 'Per Kode C yang Anda pegang: kontribusi pemegang sebelumnya + Anda · garis = target pos.' : 'Revenue K25 (pemegang sebelumnya + sekarang) vs target pos K25 setahun · garis = target.'}</div>
+        <div style={{ fontSize:10.5, color:'#aaa', marginBottom:10 }}>{isSelfScope ? 'Per Kode C yang Anda pegang: kontribusi pemegang sebelumnya + Anda · garis = target pos.' : 'Revenue K25 (pemegang sebelumnya + sekarang) vs target pos K25 periode terpilih · garis = target.'}</div>
         {loading ? <Skeleton height={180}/> : (()=>{
           const bars = spvStack.length ? spvStack : teamsScoped.map(t=>({ ...t, rev_cur:t.revenue, rev_prev:0 }))
           if (!bars.length) return <div style={{ color:'#999', fontSize:12, padding:'20px 0', textAlign:'center' }}>Tidak ada data untuk filter ini.</div>
@@ -312,7 +350,7 @@ export default function SalesPerformancePage() {
       {/* Baris 3.5 — Top 3 penyumbang revenue & top 3 pencapaian target */}
       <div>
         <div style={{ fontSize:15, fontWeight:700, marginBottom:2 }}>Top 3 penyumbang revenue & top 3 pencapaian target</div>
-        <div style={{ fontSize:11.5, color:'#888', marginBottom:10 }}>Dua sudut pandang: siapa yang membawa uang paling besar, dan siapa yang paling dekat ke target tahunannya sendiri.</div>
+        <div style={{ fontSize:11.5, color:'#888', marginBottom:10 }}>Dua sudut pandang: siapa yang membawa uang paling besar, dan siapa yang paling dekat ke targetnya sendiri di periode ini.</div>
         <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:12 }}>
           <Card style={{ padding:16 }}>
             <div style={{ fontSize:13, fontWeight:600 }}>Revenue tertinggi</div>
@@ -327,7 +365,7 @@ export default function SalesPerformancePage() {
           </Card>
           <Card style={{ padding:16 }}>
             <div style={{ fontSize:13, fontWeight:600 }}>Pencapaian target tertinggi</div>
-            <div style={{ fontSize:10.5, color:'#aaa', marginBottom:6 }}>% revenue terhadap target tahunan masing-masing.</div>
+            <div style={{ fontSize:10.5, color:'#aaa', marginBottom:6 }}>% revenue terhadap target periode masing-masing.</div>
             {loading ? <Skeleton height={190}/> : !top3Pct.length ? <div style={{color:'#888',fontSize:12.5,padding:'20px 0'}}>Belum ada salesperson bertarget pada filter ini.</div> : top3Pct.map((s,i)=>(
               <Top3Row key={s.slp_name} rank={i+1} name={s.name} spv={s.spv}
                 growth={s.growth_yoy}
@@ -355,7 +393,7 @@ export default function SalesPerformancePage() {
                 <Hdr label="Revenue" extra={sel('revenue')} info="Σ New_Row_Total dari customer yang dia pegang (sesuai filter). Total penjualan." />
                 <Hdr label="% Ach" extra={sel('pct')} info="Revenue ÷ Target × 100. Target = SISA GAP saat serah-terima (target pos penuh − realisasi pemegang sebelumnya). SP yang masuk tengah periode dinilai dari sisa yang harus dikejar." />
                 <Hdr label="Gap" info="Target − Revenue. Sisa menuju target (negatif = sudah melampaui)." />
-                <Hdr label="Growth YoY" extra={sel('growth_yoy')} info="(Revenue tahun ini − tahun lalu) ÷ tahun lalu. '–' bila tak ada baseline (mapping mulai 2026, 2025 tanpa pemegang)." />
+                <Hdr label="Growth YoY" extra={sel('growth_yoy')} info="(Revenue periode ini − bulan yang sama tahun lalu) ÷ tahun lalu. '–' bila tak ada baseline (mapping mulai 2026, 2025 tanpa pemegang)." />
                 <Hdr label="MoM" info="(Revenue bulan terakhir − bulan sebelumnya) ÷ bulan sebelumnya. Perubahan bulan ke bulan." />
                 <Hdr label="Bills" extra={sel('bills')} info="COUNT(DISTINCT nota). Jumlah transaksi/nota, bukan jumlah barang." />
                 <Hdr label="AOV" info="Revenue ÷ Bills. Rata-rata nilai per nota (Average Order Value)." />
@@ -381,7 +419,7 @@ export default function SalesPerformancePage() {
                     <td style={{ ...td, color:pctColor(s.pct), fontWeight:600 }}>{s.pct!=null?`${s.pct}%`:'-'}</td>
                     <td style={{ ...td, color:'#888' }}>{s.gap!=null?formatRupiahShort(s.gap):'-'}</td>
                     <td style={{ ...td, color:growthColor(s.growth_yoy), fontWeight:600 }}>{s.growth_yoy!=null?`${s.growth_yoy>0?'▲':'▼'}${Math.abs(s.growth_yoy)}%`:'-'}</td>
-                    {(()=>{ const mom=momOf(trend?.[s.name]); return <td style={{ ...td, color:growthColor(mom), fontWeight:600 }}>{mom!=null?`${mom>0?'▲':'▼'}${Math.abs(mom)}%`:'-'}</td> })()}
+                    {(()=>{ const mom=momOf(trend?.[s.name], selMonths ? Math.max(...selMonths) : 12); return <td style={{ ...td, color:growthColor(mom), fontWeight:600 }}>{mom!=null?`${mom>0?'▲':'▼'}${Math.abs(mom)}%`:'-'}</td> })()}
                     <td style={td}>{formatNumber(s.bills)}</td><td style={td}>{formatRupiahShort(s.aov)}</td>
                     <td style={td}>{s.customers}</td><td style={td}>{s.customer_new}</td>
                     <td style={{ ...td, color:s.revenue_at_risk>0?'#d31137':'#888' }}>{formatRupiahShort(s.revenue_at_risk)}</td>
@@ -440,13 +478,40 @@ export default function SalesPerformancePage() {
         </Card>
       </div>
 
-      {drawer && <SalesDrawer s={drawer} channels={channels} onClose={()=>setDrawer(null)} />}
+      {drawer && <SalesDrawer s={drawer} channels={channels} initYear={spYear} onClose={()=>setDrawer(null)} />}
     </div>
   )
 }
 
-function SalesDrawer({ s, channels, onClose }) {
-  const [year, setYear] = useState(null)
+function MonthPicker({ avail, selected, onChange }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef(null)
+  useEffect(() => {
+    const h = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false) }
+    document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h)
+  }, [])
+  const toggle = (m) => onChange(selected.includes(m) ? selected.filter(x=>x!==m) : [...selected, m])
+  const summary = !selected.length ? 'Pilih bulan ▾' : `${[...selected].sort((a,b)=>a-b).map(m=>MONTHS[m-1]).join(', ')} ▾`
+  return (
+    <div ref={ref} style={{ position:'relative' }}>
+      <button onClick={()=>setOpen(o=>!o)} style={{ border:'1px solid #ddd', borderRadius:6, padding:'5px 9px', fontSize:12.5,
+        background: selected.length ? '#fdecef' : '#fff', cursor:'pointer', maxWidth:220, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{summary}</button>
+      {open && (
+        <div style={{ position:'absolute', top:'110%', left:0, zIndex:200, background:'#fff', border:'1px solid #e5e7eb', borderRadius:8,
+          boxShadow:'0 6px 20px rgba(0,0,0,0.12)', padding:8, display:'grid', gridTemplateColumns:'repeat(3, 64px)', gap:4 }}>
+          {MONTHS.map((lbl, i) => { const m = i + 1, has = avail.includes(m), on = selected.includes(m)
+            return <button key={m} onClick={()=>toggle(m)} title={has ? '' : 'belum ada data'}
+              style={{ padding:'5px 0', fontSize:12, borderRadius:5, cursor:'pointer', border:'1px solid '+(on?'#d31137':'#e5e5e5'),
+                background: on ? '#d31137' : '#fff', color: on ? '#fff' : has ? '#333' : '#bbb' }}>{lbl}</button> })}
+          <button onClick={()=>onChange([])} style={{ gridColumn:'1 / -1', fontSize:11, color:'#888', background:'none', border:'none', cursor:'pointer', marginTop:2 }}>kosongkan</button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function SalesDrawer({ s, channels, initYear, onClose }) {
+  const [year, setYear] = useState(initYear || null)
   const [d, setD] = useState(null)
   const [loading, setLoading] = useState(true)
   useEffect(() => {
