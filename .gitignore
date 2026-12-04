@@ -7,3 +7,7 @@ Bloomie_Analysis/
 # Data mentah lokal (Opsi B) - jangan commit
 data_local/
 *.db
+
+# Rahasia (kunci database, password) - JANGAN di-commit
+.env
+*.env.local

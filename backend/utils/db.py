@@ -1,5 +1,8 @@
 import os
-from supabase import create_client, Client
+try:
+    from supabase import create_client, Client
+except Exception:          # server tanpa library supabase (mode PostgreSQL saja)
+    create_client, Client = None, object
 
 try:
     from supabase.client import ClientOptions
@@ -12,7 +15,16 @@ except Exception:  # nama modul berbeda antar versi
 _client: Client = None
 
 def get_client() -> Client:
+    """Klien database aplikasi.
+    - DATABASE_URL terisi  -> PostgreSQL langsung (laptop / server TPF) via utils.pg_client
+    - selain itu           -> Supabase (SUPABASE_URL + SUPABASE_SERVICE_KEY), perilaku lama.
+    - DB_TARGET=supabase   -> paksa Supabase walau DATABASE_URL ada (masa transisi: kirim data ke sandbox lama)"""
     global _client
+    force_sb = (os.getenv("DB_TARGET") or "").strip().lower() == "supabase"
+    if _client is None and not force_sb and (os.getenv("DATABASE_URL") or "").strip():
+        from utils.pg_client import make_client
+        _client = make_client()
+        return _client
     if _client is None:
         url = (os.getenv("SUPABASE_URL") or "").strip().strip('"').strip("'").rstrip("/")
         key = (os.getenv("SUPABASE_SERVICE_KEY") or "").strip().strip('"').strip("'")
