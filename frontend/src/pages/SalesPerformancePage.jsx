@@ -561,7 +561,6 @@ function SalesDrawer({ s, channels, initYear, mixRows, periodLabel, onClose }) {
     ['% Ach', s.pct!=null?`${s.pct}%`:'-'], ['Gap', s.gap!=null?formatRupiahShort(s.gap):'-'],
     ['Bills', formatNumber(s.bills)], ['Growth AOV', s.aov_growth!=null?`${s.aov_growth>0?'▲':'▼'}${Math.abs(s.aov_growth)}%`:'-'],
     ['Customer', `${s.n_aktif_r??'?'}/${s.n_dipegang??'?'} aktif`], ['% Customer Aktif', s.pct_active!=null?`${s.pct_active}%`:'-'],
-    ['Retensi YoY', s.retention_rate!=null?`${Math.round(s.retention_rate*100)}%`:'-'], ['Churn', s.churn_rate!=null?`${Math.round(s.churn_rate*100)}%`:'-'],
   ]
 
   // --- Matriks revenue: customer (baris) × bulan (kolom) ---
