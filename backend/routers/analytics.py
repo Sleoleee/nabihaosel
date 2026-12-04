@@ -561,15 +561,13 @@ def customer_analytics(channels: Optional[str] = Query(None), holders: Optional[
                        "interval_dist":[{"k":k,"v":interval_dist[k]} for k in ["<7h","7-14h","15-30h","31-60h","61-90h",">90h"]]}}
 
 
-@router.get("/customer-lifecycle")
-def customer_lifecycle(years: Optional[str] = Query(None), channels: Optional[str] = Query(None),
-                       holders: Optional[str] = Query(None)):
-    """Potret status customer per bulan (saling lepas, bisa ditumpuk):
-    New = pembelian pertama sepanjang sejarah di bulan itu;
-    Aktif = beli terakhir <=2 bulan sebelum (bulan itu, -1, -2), bukan New;
-    Tidak Aktif = beli terakhir 3-5 bulan sebelumnya; Hilang = >=6 bulan sebelumnya.
-    Riwayat dihitung dari SEMUA tahun yang tersedia; bulan yang ditampilkan ikut filter tahun."""
-    yrs = {int(y) for y in _csv(years)}; chs = _csv(channels)
+LC_STATUSES = ("New", "Aktif", "Tidak Aktif", "Hilang")
+
+
+def _lc_load(channels, holders):
+    """Riwayat beli per customer dari agg_customer_month (SEMUA tahun):
+    {customer: {indeks_bulan: revenue}}; indeks = tahun*12 + (bulan-1)."""
+    chs = _csv(channels) if isinstance(channels, (str, type(None))) else channels
     db = get_client(); rows, i, step = [], 0, 1000
     while True:                                  # paging: semua tahun (>1000 baris)
         q = db.table("agg_customer_month").select("tahun,bulan,channel,customer_code,revenue")
@@ -579,42 +577,88 @@ def customer_lifecycle(years: Optional[str] = Query(None), channels: Optional[st
         if len(d) < step: break
         i += step
     hc = _holder_codes(holders)
-    if hc is not None:
-        rows = [r for r in rows if r.get("customer_code") in hc]
-    idx = lambda y, m: y * 12 + (m - 1)
-    act = defaultdict(set)                     # customer -> set indeks bulan beli
-    rev_m = defaultdict(float)                 # indeks bulan -> revenue
+    act = defaultdict(lambda: defaultdict(float))
     for r in rows:
-        if float(r.get("revenue") or 0) <= 0:
+        if hc is not None and r.get("customer_code") not in hc:
             continue
-        k = idx(int(r["tahun"]), int(r["bulan"]))
-        act[r["customer_code"]].add(k); rev_m[k] += float(r.get("revenue") or 0)
+        rv = float(r.get("revenue") or 0)
+        if rv <= 0:
+            continue
+        act[r["customer_code"]][int(r["tahun"]) * 12 + int(r["bulan"]) - 1] += rv
+    return act
+
+
+def _lc_prepare(act):
+    """Per customer: bulan-bulan beli terurut + prefix sum revenue (untuk avg belanja per bulan aktif s.d. k)."""
+    prep = {}
+    for c, m in act.items():
+        ks = sorted(m); pref = [0.0]
+        for k in ks: pref.append(pref[-1] + m[k])
+        prep[c] = (ks, pref)
+    return prep
+
+
+def _lc_state(ks, pref, k):
+    """Status customer di akhir bulan k + avg belanja/bulan aktif s.d. k. None = belum jadi customer."""
+    import bisect
+    if not ks or ks[0] > k:
+        return None, 0.0
+    j = bisect.bisect_right(ks, k)
+    avg = pref[j] / j
+    if ks[0] == k:
+        return "New", avg
+    g = k - ks[j - 1]
+    return ("Aktif" if g <= 2 else "Tidak Aktif" if g <= 5 else "Hilang"), avg
+
+
+def _lifecycle_codes(lc_month, lc_status, channels, holders):
+    """Kode customer berstatus lc_status di akhir bulan lc_month ('YYYY-MM'). None = tanpa filter."""
+    if not lc_month or lc_status not in LC_STATUSES:
+        return None
+    y, m = (int(x) for x in lc_month.split("-")[:2]); k = y * 12 + m - 1
+    out = set()
+    for c, (ks, pref) in _lc_prepare(_lc_load(channels, holders)).items():
+        st, _ = _lc_state(ks, pref, k)
+        if st == lc_status:
+            out.add(c)
+    return out
+
+
+@router.get("/customer-lifecycle")
+def customer_lifecycle(years: Optional[str] = Query(None), channels: Optional[str] = Query(None),
+                       holders: Optional[str] = Query(None)):
+    """Potret status customer per bulan (saling lepas, bisa ditumpuk):
+    New = pembelian pertama sepanjang sejarah di bulan itu;
+    Aktif = beli terakhir <=2 bulan sebelum (bulan itu, -1, -2), bukan New;
+    Tidak Aktif = beli terakhir 3-5 bulan sebelumnya; Hilang = >=6 bulan sebelumnya.
+    Nilai: rev_* = revenue BULAN ITU (New/Aktif); val_* = Σ avg belanja per bulan aktif s.d. bulan itu
+    (Tidak Aktif = value at risk, Hilang = value lost).
+    Riwayat dihitung dari SEMUA tahun yang tersedia; bulan yang ditampilkan ikut filter tahun."""
+    yrs = {int(y) for y in _csv(years)}
+    act = _lc_load(channels, holders)
     if not act:
         return []
-    first = {c: min(v) for c, v in act.items()}
-    srt = {c: sorted(v) for c, v in act.items()}
-    lo, hi = min(first.values()), max(max(v) for v in act.values())
+    prep = _lc_prepare(act)
+    rev_m = defaultdict(float)
+    for m in act.values():
+        for k, v in m.items(): rev_m[k] += v
+    lo = min(ks[0] for ks, _ in prep.values()); hi = max(ks[-1] for ks, _ in prep.values())
     MONTHS_ = ["Jan","Feb","Mar","Apr","Mei","Jun","Jul","Agu","Sep","Okt","Nov","Des"]
-    import bisect
     out = []
     for k in range(lo, hi + 1):
         y, mo = divmod(k, 12); mo += 1
         if yrs and y not in yrs:
             continue
-        n_new = n_akt = n_ta = n_hil = 0
-        for c, f in first.items():
-            if f > k:
-                continue                       # belum jadi customer
-            if f == k:
-                n_new += 1; continue
-            lst = srt[c]; last = lst[bisect.bisect_right(lst, k) - 1]
-            g = k - last
-            if g <= 2: n_akt += 1
-            elif g <= 5: n_ta += 1
-            else: n_hil += 1
+        cnt = {s_: 0 for s_ in LC_STATUSES}; rev = {s_: 0.0 for s_ in LC_STATUSES}; val = {s_: 0.0 for s_ in LC_STATUSES}
+        for c, (ks, pref) in prep.items():
+            st, avg = _lc_state(ks, pref, k)
+            if st is None:
+                continue
+            cnt[st] += 1; rev[st] += act[c].get(k, 0.0); val[st] += avg
         out.append({"label": f"{MONTHS_[mo-1]} {str(y)[2:]}", "tahun": y, "bulan": mo,
-                    "New": n_new, "Aktif": n_akt, "Tidak Aktif": n_ta, "Hilang": n_hil,
-                    "total": n_new + n_akt + n_ta + n_hil, "revenue": round(rev_m.get(k, 0.0)),
+                    **cnt, "total": sum(cnt.values()), "revenue": round(rev_m.get(k, 0.0)),
+                    "rev_new": round(rev["New"]), "rev_aktif": round(rev["Aktif"]),
+                    "val_tidak_aktif": round(val["Tidak Aktif"]), "val_hilang": round(val["Hilang"]),
                     "riwayat_bulan": k - lo})   # bulan sejak data mulai (utk tanda data awal)
     return out
 
@@ -630,6 +674,8 @@ def customer_list(segment: Optional[str] = Query(None), tier: Optional[str] = Qu
                   status: Optional[str] = Query(None), channel: Optional[str] = Query(None),
                   search: Optional[str] = Query(None), holders: Optional[str] = Query(None),
                   ritme: Optional[str] = Query(None), kondisi: Optional[str] = Query(None),
+                  lc_month: Optional[str] = Query(None), lc_status: Optional[str] = Query(None),
+                  lc_channels: Optional[str] = Query(None),
                   page: int = Query(1), limit: int = Query(25)):
     dc = _fetch_all_rows("dim_customer",
         "customer_code,customer_name,tier,segmen_rfm,status,total_revenue,avg_spending_per_month_active,"
@@ -650,7 +696,9 @@ def customer_list(segment: Optional[str] = Query(None), tier: Optional[str] = Qu
             nm = (h.get("slp_name") or "").strip().lower()
             if nm: s.add(nm)
         return s
+    lcc = _lifecycle_codes(lc_month, lc_status, lc_channels, holders)   # klik Lifecycle Flow
     def keep(c):
+        if lcc is not None and c["customer_code"] not in lcc: return False
         if hset is not None and not (ever_held(c) & hset): return False
         if ritme and _ritme(c.get("interval_normal_hari")) != ritme: return False
         if kondisi and _kondisi_ritme(c) != kondisi: return False
@@ -1661,6 +1709,7 @@ def customer_action(years: Optional[str] = Query(None), channels: Optional[str] 
                     "salesperson": c.get("salesperson_utama"), "revenue": round(r),
                     "share": round(r / tot * 100, 1) if tot else 0, "yoy": yoy, "status": c["_st"],
                     "days_since": c.get("days_since_last_order"), "interval": c.get("interval_normal_hari"),
+                    "kondisi": config.kondisi_ritme(c.get("days_since_last_order"), c.get("interval_normal_hari")),
                     "avg_bulan": round(float(c.get("monetary") or 0)), "risiko": risiko, "alasan": alasan})
     top_share = round(sum(k["revenue"] for k in key) / tot * 100, 1) if tot else 0
     cum, n80 = 0.0, 0
@@ -1702,6 +1751,7 @@ def customer_export(part: str = Query("summary"), mode: str = Query("individu"),
                     status: Optional[str] = Query(None), tier: Optional[str] = Query(None),
                     search: Optional[str] = Query(None), holders: Optional[str] = Query(None),
                     ritme: Optional[str] = Query(None), kondisi: Optional[str] = Query(None),
+                    lc_month: Optional[str] = Query(None), lc_status: Optional[str] = Query(None),
                     page: int = Query(1), size: int = Query(8000)):
     """Data export Daftar Customer (dirakit jadi Excel di browser; dipecah per 'part' & halaman
     agar tiap respons kecil). part: summary | monthly | category | group.
@@ -1719,8 +1769,10 @@ def customer_export(part: str = Query("summary"), mode: str = Query("individu"),
         "item_favorit_desc,sub_item_favorit,province_name")
     hset = {h.strip().lower() for h in (holders or "").split(",") if h.strip()} or None
     qs = (search or "").strip().lower()
+    lcc = _lifecycle_codes(lc_month, lc_status, channels, holders)   # klik Lifecycle Flow
     pick = {}
     for c in dc:
+        if lcc is not None and c["customer_code"] not in lcc: continue
         st = status_recency(c.get("days_since_last_order"))
         if status and status != "all":
             if status == "Perhatian":

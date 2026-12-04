@@ -53,7 +53,8 @@ export default function CustomerIntelligence() {
   const [life, setLife] = useState(null)
   const [cohort, setCohort] = useState(null)
   const [list, setList] = useState(null)
-  const [ritmeSel, setRitmeSel] = useState(null)   // {ritme, kondisi} dari klik panel Ritme Beli
+  const [ritmeSel, setRitmeSel] = useState(null)   // {ritme, kondisi} dari klik panel Customer Retention
+  const [lifeSel, setLifeSel] = useState(null)     // {tahun, bulan, status, label} dari klik Lifecycle Flow
   const tableRef = useRef(null)
   // Filter SPV / SP (diiriskan dgn hak akses login). Arti: customer yg PERNAH dipegang SP tsb.
   const [fopts, setFopts] = useState(null)
@@ -133,12 +134,12 @@ export default function CustomerIntelligence() {
   useEffect(() => {
     if (!g?.ready) return
     getCustomerListNew({ tier, status, search, page, limit:25, holders,
-      ritme: ritmeSel?.ritme, kondisi: ritmeSel?.kondisi,
+      ritme: ritmeSel?.ritme, kondisi: ritmeSel?.kondisi, ...lcParams, lc_channels: channels,
       channel: g.channels?.length===1?g.channels[0]:undefined }).then(setList).catch(()=>{})
-  }, [g?.ready, tier, status, search, page, channels, holders, ritmeSel])
-  useEffect(()=>setPage(1),[tier,status,search,ritmeSel,holders])
+  }, [g?.ready, tier, status, search, page, channels, holders, ritmeSel, lifeSel])
+  useEffect(()=>setPage(1),[tier,status,search,ritmeSel,lifeSel,holders])
 
-  // Panel aksi: Customer Kunci & Ritme Beli (ikut filter halaman + akses)
+  // Panel aksi: Customer Pareto & Customer Retention (ikut filter halaman + akses)
   const [act, setAct] = useState(null)
   const [actLoading, setActLoading] = useState(true)
   useEffect(() => {
@@ -152,10 +153,10 @@ export default function CustomerIntelligence() {
   const exportCustomers = async (kind) => {
     if (exp) return
     const base = { mode: groupMode, years, channels, status, tier, search: search || undefined, holders,
-                   ritme: ritmeSel?.ritme, kondisi: ritmeSel?.kondisi }
+                   ritme: ritmeSel?.ritme, kondisi: ritmeSel?.kondisi, ...lcParams }
     const tag = [groupMode, years || 'terbaru', spvSel && spvSel.replace(/\s+/g,'-'), spSel && spSel.replace(/\s+/g,'-'),
                  status!=='all' && status, tier!=='all' && String(tier).split(' — ')[0].replace(/\s+/g,''),
-                 ritmeSel?.kondisi].filter(Boolean).join('_')
+                 ritmeSel?.kondisi, lifeSel && `${lifeSel.status.replace(/\s+/g,'')}-${lifeSel.tahun}${String(lifeSel.bulan).padStart(2,'0')}`].filter(Boolean).join('_')
     const fetchAll = async (part, label) => {
       let page = 1, rows = [], total = 0
       do {
@@ -205,13 +206,14 @@ export default function CustomerIntelligence() {
         ['Channel', g?.channels?.join(', ') || 'Semua'],
         ['SPV', spvSel || 'Semua'], ['Salesperson', spSel || 'Semua'],
         ['Status', status], ['Tier', tier], ['Cari', search || '-'],
-        ['Kondisi ritme', ritmeSel?.kondisi || '-'],
+        ['Kondisi siklus beli', ritmeSel?.kondisi || '-'],
+        ['Lifecycle', lifeSel ? `${lifeSel.status} per akhir ${lifeSel.label}` : '-'],
         ['Login', `${user?.name || ''} (${user?.roleLabel || ''})`],
         [],
         ['Definisi', ''],
         ['Revenue', 'SUM(New_Row_Total)'],
-        ['Ritme Beli Normal', 'median jeda hari antar hari beli'],
-        ['Kondisi Ritme', 'sesuai / telat = perlu follow up (> ritme beli normal) / baru1x / hilang (>180 hari)'],
+        ['Siklus Beli (Ritme Beli Normal)', 'median jeda hari antar hari beli'],
+        ['Kondisi Ritme', 'sesuai / telat = perlu follow up (lewat siklus beli) / baru1x / hilang (>180 hari)'],
         ['SP Pemegang Bulan Itu', 'pemegang Kode C customer pada tanggal 15 bulan itu (Tanpa Pemegang bila belum dipetakan)'],
         ['Filter SP/SPV', 'customer yang PERNAH dipegang SP tsb'],
       ]
@@ -223,8 +225,18 @@ export default function CustomerIntelligence() {
     }
   }
   const openCustomer = (code) => { setDetail({loading:true}); getCustomerDetail(code).then(setDetail).catch(()=>setDetail(null)) }
+  const pickLife = (row, st) => {
+    if (!row || !st) return
+    setLifeSel(cur => (cur && cur.tahun===row.tahun && cur.bulan===row.bulan && cur.status===st) ? null
+      : { tahun: row.tahun, bulan: row.bulan, status: st, label: `${C_MONTHS[row.bulan-1]} ${row.tahun}` })
+    setRitmeSel(null)
+    setGroupMode('individu')
+    setTimeout(()=>tableRef.current?.scrollIntoView({ behavior:'smooth', block:'start' }), 50)
+  }
+  const lcParams = lifeSel ? { lc_month: `${lifeSel.tahun}-${String(lifeSel.bulan).padStart(2,'0')}`, lc_status: lifeSel.status } : {}
   const pickRitme = (ritme, kondisi) => {
     setRitmeSel(cur => (cur && cur.ritme===ritme && cur.kondisi===kondisi) ? null : { ritme, kondisi })
+    setLifeSel(null)
     setGroupMode('individu')
     setTimeout(()=>tableRef.current?.scrollIntoView({ behavior:'smooth', block:'start' }), 50)
   }
@@ -380,9 +392,15 @@ export default function CustomerIntelligence() {
           </div>
           </div>
         </div>
+        {groupMode==='individu' && lifeSel && (
+          <div style={{ display:'flex', alignItems:'center', gap:8, background:'#eef3fb', border:'1px solid #c7d6ee', borderRadius:8, padding:'6px 10px', marginBottom:10, fontSize:12 }}>
+            <span>Lifecycle: customer <b style={{color:'#2c4f86'}}>{lifeSel.status}</b> per akhir <b>{lifeSel.label}</b></span>
+            <button onClick={()=>setLifeSel(null)} style={{ marginLeft:'auto', border:'1px solid #b9c9e4', background:'#fff', borderRadius:6, padding:'2px 8px', cursor:'pointer', fontSize:11.5 }}>✕ Hapus filter</button>
+          </div>
+        )}
         {groupMode==='individu' && ritmeSel && (
           <div style={{ display:'flex', alignItems:'center', gap:8, background:'#fdecef', border:'1px solid #f5c2cd', borderRadius:8, padding:'6px 10px', marginBottom:10, fontSize:12 }}>
-            <span>Menampilkan customer{ritmeSel.ritme?<> ritme <b>{ritmeSel.ritme}</b></>:''} yang <b style={{color:'#d31137'}}>{({telat:'telat dari kebiasaan belinya (perlu follow up)', hilang:'sudah >6 bulan tak beli', sesuai:'masih sesuai kebiasaan belinya', baru1x:'baru sekali beli'})[ritmeSel.kondisi]}</b></span>
+            <span>Menampilkan customer{ritmeSel.ritme?<> siklus <b>{ritmeSel.ritme}</b></>:''} yang <b style={{color:'#d31137'}}>{({telat:'perlu follow up (lewat siklus belinya)', hilang:'sudah >6 bulan tak beli', sesuai:'masih sesuai kebiasaan belinya', baru1x:'baru sekali beli'})[ritmeSel.kondisi]}</b></span>
             <button onClick={()=>setRitmeSel(null)} style={{ marginLeft:'auto', border:'1px solid #e5a3b0', background:'#fff', borderRadius:6, padding:'2px 8px', cursor:'pointer', fontSize:11.5 }}>✕ Hapus filter</button>
           </div>
         )}
@@ -503,7 +521,7 @@ export default function CustomerIntelligence() {
       <Card style={{ padding:16 }}>
         <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:8, gap:8, flexWrap:'wrap' }}>
           <div><div style={{ fontSize:13, fontWeight:600 }}>Customer Lifecycle Flow</div>
-            <div style={{ fontSize:10.5, color:'#aaa' }}>Status seluruh customer di tiap akhir bulan · New = beli pertama kali bulan itu · Aktif = beli ≤3 bln terakhir · Tidak Aktif = 3–6 bln · Hilang = &gt;6 bln.</div></div>
+            <div style={{ fontSize:10.5, color:'#aaa' }}>Potret status seluruh customer di tiap akhir bulan (jendela tetap, beda dgn Follow Up yang per siklus customer) · New = beli pertama kali bulan itu · Aktif = beli dalam 3 bln terakhir · Tidak Aktif = terakhir beli 3–5 bln lalu · Hilang = ≥6 bln. <b style={{color:'#888'}}>Klik segmen</b> untuk melihat nilai & menyaring Daftar Customer.</div></div>
           <div style={{ display:'flex', border:'1px solid #e8e8e8', borderRadius:8, overflow:'hidden' }}>
             {[['count','Jumlah'],['pct','Proporsi %']].map(([m,l])=>(
               <button key={m} onClick={()=>setLifeMode(m)} style={{ padding:'5px 12px', fontSize:12, border:'none', cursor:'pointer', fontWeight:600,
@@ -513,7 +531,8 @@ export default function CustomerIntelligence() {
         {heavyLoading ? <Skeleton height={240}/> : !life?.length ? <div style={{height:240,display:'flex',alignItems:'center',justifyContent:'center',color:'#888',fontSize:13}}>Tidak ada data untuk filter ini</div> : (()=>{
           const KEYS = [['New','#4a6fa5'],['Aktif','#22c55e'],['Tidak Aktif','#f59e0b'],['Hilang','#d31137']]
           const data = life.map(m => {
-            const t = m.total || 1, o = { label:m.label, total:m.total, revenue:m.revenue, awal:(m.riwayat_bulan??99) < 6 }
+            const t = m.total || 1, o = { label:m.label, tahun:m.tahun, bulan:m.bulan, total:m.total, revenue:m.revenue, awal:(m.riwayat_bulan??99) < 6,
+              _v: { 'New': m.rev_new, 'Aktif': m.rev_aktif, 'Tidak Aktif': m.val_tidak_aktif, 'Hilang': m.val_hilang } }
             KEYS.forEach(([k]) => { o[k] = lifeMode==='pct' ? Math.round((m[k]||0)/t*1000)/10 : (m[k]||0); o['_'+k] = m[k]||0 })
             return o
           })
@@ -526,14 +545,17 @@ export default function CustomerIntelligence() {
                 {[...KEYS].reverse().map(([k,c])=>(
                   <div key={k} style={{ display:'flex', justifyContent:'space-between', gap:12 }}>
                     <span><span style={{ display:'inline-block', width:8, height:8, borderRadius:2, background:c, marginRight:6 }}/>{k}</span>
-                    <span>{formatNumber(d['_'+k])} · {Math.round(d['_'+k]/(d.total||1)*1000)/10}%</span>
+                    <span>{formatNumber(d['_'+k])} · {Math.round(d['_'+k]/(d.total||1)*1000)/10}%{d._v?.[k]!=null && <span style={{color:'#bbb'}}> · {formatRupiahShort(d._v[k])}{k==='Tidak Aktif'||k==='Hilang'?'/bln':''}</span>}</span>
                   </div>))}
                 <div style={{ borderTop:'1px solid #444', marginTop:5, paddingTop:4, color:'#bbb' }}>Total {formatNumber(d.total)} customer · revenue {formatRupiahShort(d.revenue)}</div>
+                <div style={{ color:'#999', fontSize:10, marginTop:2 }}>Rp New/Aktif = revenue bulan itu · Rp Tidak Aktif/Hilang = Σ rata-rata belanja per bulan aktif. Klik segmen untuk detail.</div>
                 {d.awal && <div style={{ color:'#f5c26b', marginTop:3, fontSize:10.5 }}>Data baru mulai 2025: New masih tinggi & Hilang belum bisa muncul.</div>}
               </div>
             )
           }
-          return (
+          const selRow = lifeSel ? life.find(m => m.tahun===lifeSel.tahun && m.bulan===lifeSel.bulan) : null
+          const isSel = (d, k) => lifeSel && d.tahun===lifeSel.tahun && d.bulan===lifeSel.bulan && lifeSel.status===k
+          return (<>
             <ResponsiveContainer width="100%" height={260}>
               <BarChart data={data}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" vertical={false}/>
@@ -541,17 +563,50 @@ export default function CustomerIntelligence() {
                 <YAxis tick={{fontSize:10,fill:'#888'}} width={40} domain={lifeMode==='pct'?[0,100]:undefined} tickFormatter={lifeMode==='pct'?(v)=>`${v}%`:(v)=>formatNumber(v)}/>
                 <Tooltip content={<Tip/>} cursor={{fill:'rgba(0,0,0,0.04)'}}/>
                 <Legend wrapperStyle={{fontSize:11}}/>
-                {KEYS.map(([k,c])=><Bar key={k} dataKey={k} stackId="a" fill={c} />)}
+                {KEYS.map(([k,c])=>(
+                  <Bar key={k} dataKey={k} stackId="a" fill={c} cursor="pointer" onClick={(d)=>pickLife(d?.payload||d, k)}>
+                    {data.map((d,i)=><Cell key={i} fill={c} fillOpacity={!lifeSel ? 1 : isSel(d,k) ? 1 : 0.28}
+                      stroke={isSel(d,k)?'#1a1a1a':'none'} strokeWidth={isSel(d,k)?2:0}/>)}
+                  </Bar>))}
               </BarChart>
             </ResponsiveContainer>
-          )
+            {lifeSel && selRow && (()=>{
+              const st = lifeSel.status, n = selRow[st]||0
+              const isRev = st==='New' || st==='Aktif'
+              const v = { 'New': selRow.rev_new, 'Aktif': selRow.rev_aktif, 'Tidak Aktif': selRow.val_tidak_aktif, 'Hilang': selRow.val_hilang }[st] || 0
+              const col = Object.fromEntries(KEYS)[st]
+              const vLabel = { 'New':'Revenue bulan itu dari customer baru', 'Aktif':'Revenue bulan itu', 'Tidak Aktif':'Value at Risk / bulan', 'Hilang':'Value Lost / bulan' }[st]
+              const vNote = isRev ? `${selRow.revenue?Math.round(v/selRow.revenue*1000)/10:0}% dari revenue ${lifeSel.label}` : 'Σ rata-rata belanja per bulan aktif (s.d. bulan ini)'
+              const box = { background:'#fafafa', border:'1px solid #eee', borderRadius:8, padding:'8px 12px', minWidth:150 }
+              return (
+                <div style={{ display:'flex', gap:10, alignItems:'stretch', flexWrap:'wrap', marginTop:8, paddingTop:10, borderTop:'1px dashed #eee' }}>
+                  <div style={{ ...box, borderLeft:`4px solid ${col}` }}>
+                    <div style={{ fontSize:10.5, color:'#888' }}>Dipilih</div>
+                    <div style={{ fontSize:13.5, fontWeight:700 }}>{st} · {lifeSel.label}</div>
+                  </div>
+                  <div style={box}><div style={{ fontSize:10.5, color:'#888' }}>Jumlah customer</div>
+                    <div style={{ fontSize:15, fontWeight:700 }}>{formatNumber(n)}</div>
+                    <div style={{ fontSize:10.5, color:'#aaa' }}>{Math.round(n/(selRow.total||1)*1000)/10}% dari {formatNumber(selRow.total)}</div></div>
+                  <div style={box}><div style={{ fontSize:10.5, color:'#888' }}>{vLabel}</div>
+                    <div style={{ fontSize:15, fontWeight:700, color: isRev ? '#15803d' : '#d31137' }}>{formatRupiahShort(v)}</div>
+                    <div style={{ fontSize:10.5, color:'#aaa' }}>{vNote}</div></div>
+                  <div style={box}><div style={{ fontSize:10.5, color:'#888' }}>{isRev ? 'Rata-rata per customer' : 'Rata-rata per customer / bulan'}</div>
+                    <div style={{ fontSize:15, fontWeight:700 }}>{formatRupiahShort(n ? v/n : 0)}</div></div>
+                  <div style={{ display:'flex', flexDirection:'column', justifyContent:'center', gap:6, marginLeft:'auto' }}>
+                    <button onClick={()=>tableRef.current?.scrollIntoView({ behavior:'smooth', block:'start' })} style={{ border:'1px solid #d31137', color:'#d31137', background:'#fff', borderRadius:6, padding:'5px 10px', fontSize:12, fontWeight:600, cursor:'pointer' }}>Lihat daftar customer ↓</button>
+                    <button onClick={()=>setLifeSel(null)} style={{ border:'1px solid #ddd', color:'#666', background:'#fff', borderRadius:6, padding:'4px 10px', fontSize:11.5, cursor:'pointer' }}>✕ Batalkan pilihan</button>
+                  </div>
+                </div>
+              )
+            })()}
+          </>)
         })()}
       </Card>
 
-      {/* Customer Kunci + Ritme Beli — panel aksi */}
+      {/* Customer Pareto + Customer Retention & List Follow Up — panel aksi */}
       <div style={{ display:'grid', gridTemplateColumns:'minmax(0,1fr) minmax(0,1fr)', gap:12, alignItems:'stretch' }}>
         <Card style={{ padding:16 }}>
-          <div style={{ fontSize:13, fontWeight:600 }}>Customer Kunci</div>
+          <div style={{ fontSize:13, fontWeight:600 }}>Customer Pareto</div>
           {actLoading ? <Skeleton height={300}/> : !act?.key_customers?.length ? <div style={{color:'#888',fontSize:13,padding:'20px 0'}}>Tidak ada data untuk filter ini</div> : (<>
             <div style={{ fontSize:12.5, color:'#333', margin:'6px 0 2px', lineHeight:1.45 }}>
               Top {act.key_customers.length} customer = <b style={{color:'#d31137'}}>{act.top_share}%</b> revenue {act.years.join(', ')}.{' '}
@@ -559,11 +614,11 @@ export default function CustomerIntelligence() {
                 ? <>Sebanyak <b style={{color:'#d31137'}}>{act.n_risk_key}</b> di antaranya berisiko (±{formatRupiahShort(act.risk_key_avg_bulan)}/bulan).</>
                 : <span style={{color:'#15803d'}}>Semuanya dalam kondisi aman.</span>}
             </div>
-            <div style={{ fontSize:11, color:'#888', marginBottom:10 }}>{formatNumber(act.pareto80.n)} customer ({act.pareto80.pct_customer}% dari yang bertransaksi) menyumbang 80% revenue. <b style={{color:'#555'}}>Aksi:</b> kunjungi & jaga yang bertanda merah.{act.data_cutoff && <> · "Beli terakhir" dihitung dari data per <b style={{color:'#555'}}>{fmtTgl(act.data_cutoff)}</b>; ritme = median jeda antar hari beli.</>}</div>
+            <div style={{ fontSize:11, color:'#888', marginBottom:10 }}>{formatNumber(act.pareto80.n)} customer ({act.pareto80.pct_customer}% dari yang bertransaksi) menyumbang 80% revenue. <b style={{color:'#555'}}>Aksi:</b> kunjungi & jaga yang bertanda merah.{act.data_cutoff && <> · Siklus Beli = biasanya beli tiap berapa hari (median jeda antar hari beli) · Terakhir Beli dihitung dari data per <b style={{color:'#555'}}>{fmtTgl(act.data_cutoff)}</b>; lebih lama dari siklusnya = <b style={{color:'#b45309'}}>Follow Up</b>.</>}</div>
             <div style={{ overflowX:'auto' }}>
               <table style={{ width:'100%', borderCollapse:'collapse', fontSize:11.5 }}>
                 <thead><tr style={{ color:'#888', fontSize:10.5, borderBottom:'2px solid #f0f0f0' }}>
-                  {['#','Customer','Salesperson','Revenue','Share','YoY','Beli terakhir'].map((h,i)=><th key={h} style={{ padding:'5px 6px', textAlign:i<=2?'left':'right', fontWeight:600, whiteSpace:'nowrap' }}>{h}</th>)}
+                  {['#','Customer','Salesperson','Revenue','Share','YoY','Siklus Beli','Terakhir Beli'].map((h,i)=><th key={h} style={{ padding:'5px 6px', textAlign:i<=2?'left':'right', fontWeight:600, whiteSpace:'nowrap' }}>{h}</th>)}
                 </tr></thead>
                 <tbody>
                   {act.key_customers.map((k,i)=>(
@@ -578,7 +633,12 @@ export default function CustomerIntelligence() {
                       <td style={{ padding:'5px 6px', textAlign:'right', fontWeight:600, whiteSpace:'nowrap' }}>{formatRupiahShort(k.revenue)}</td>
                       <td style={{ padding:'5px 6px', textAlign:'right', color:'#888' }}>{k.share}%</td>
                       <td style={{ padding:'5px 6px', textAlign:'right', color:k.yoy==null?'#bbb':k.yoy>=0?'#15803d':'#d31137', whiteSpace:'nowrap' }}>{k.yoy==null?'—':`${k.yoy>0?'▲':'▼'}${Math.abs(k.yoy)}%`}</td>
-                      <td style={{ padding:'5px 6px', textAlign:'right', color:'#666', whiteSpace:'nowrap' }}>{k.days_since==null?'—':`${k.days_since} hr`}{k.interval?<span style={{color:'#aaa'}}> / ritme {Math.round(k.interval)} hr</span>:''}</td>
+                      <td style={{ padding:'5px 6px', textAlign:'right', color:'#666', whiteSpace:'nowrap' }} title="Biasanya beli tiap berapa hari (median jeda antar hari beli)">{k.interval?`tiap ${Math.round(k.interval)} hr`:<span style={{color:'#bbb'}}>baru 1×</span>}</td>
+                      <td style={{ padding:'5px 6px', textAlign:'right', whiteSpace:'nowrap', fontWeight:k.kondisi==='followup'?600:400, color:k.kondisi==='followup'?'#b45309':k.kondisi==='hilang'?'#999':'#666' }}>
+                        {k.days_since==null?'—':`${k.days_since} hr lalu`}
+                        {k.kondisi==='followup' && <div style={{ fontSize:9.5, fontWeight:700, color:'#b45309' }}>Follow Up</div>}
+                        {k.kondisi==='hilang' && <div style={{ fontSize:9.5, color:'#999' }}>Hilang</div>}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -588,11 +648,11 @@ export default function CustomerIntelligence() {
         </Card>
 
         <Card style={{ padding:16, display:'flex', flexDirection:'column', contain:'size', minHeight:420 }}>
-          <div style={{ fontSize:13, fontWeight:600 }}>Ritme Beli & Siapa yang Telat</div>
+          <div style={{ fontSize:13, fontWeight:600 }}>Customer Retention & List Follow Up</div>
           {actLoading ? <Skeleton height={300}/> : !act?.kondisi ? <div style={{color:'#888',fontSize:13,padding:'20px 0'}}>Tidak ada data untuk filter ini</div> : (()=>{
             const K = [
-              ['sesuai','Sesuai ritme','#d9d4d1','#555'],
-              ['telat','Telat','#d31137','#fff'],
+              ['sesuai','Sesuai siklus','#d9d4d1','#555'],
+              ['telat','Follow Up','#d31137','#fff'],
               ['baru1x','Baru 1× beli','#4a6fa5','#fff'],
               ['hilang','Hilang >6 bln','#6b6461','#fff'],
             ]
@@ -601,10 +661,10 @@ export default function CustomerIntelligence() {
             return (<>
               <div style={{ fontSize:12.5, color:'#333', margin:'6px 0 2px', lineHeight:1.45 }}>
                 {act.n_telat>0
-                  ? <><b style={{color:'#d31137'}}>{formatNumber(act.n_telat)}</b> customer telat beli dari kebiasaannya · ±<b>{formatRupiahShort(act.risk_telat)}</b>/bulan berisiko.</>
-                  : <span style={{color:'#15803d'}}>Tidak ada customer yang telat dari kebiasaan belinya.</span>}
+                  ? <><b style={{color:'#d31137'}}>{formatNumber(act.n_telat)}</b> customer perlu follow up (sudah lewat siklus belinya) · ±<b>{formatRupiahShort(act.risk_telat)}</b>/bulan berisiko.</>
+                  : <span style={{color:'#15803d'}}>Tidak ada customer yang perlu follow up.</span>}
               </div>
-              <div style={{ fontSize:11, color:'#888', marginBottom:10 }}>Telat (perlu follow up) = sudah melewati jeda beli biasanya (median), belum &gt;180 hari.{act.data_cutoff && <> Data per <b style={{color:'#555'}}>{fmtTgl(act.data_cutoff)}</b>.</>} Klik segmen untuk menampilkan customer-nya di tabel.</div>
+              <div style={{ fontSize:11, color:'#888', marginBottom:10 }}>Follow Up = terakhir beli sudah melewati siklus belinya (median jeda antar hari beli), belum &gt;180 hari.{act.data_cutoff && <> Data per <b style={{color:'#555'}}>{fmtTgl(act.data_cutoff)}</b>.</>} Klik segmen untuk menampilkan customer-nya di tabel.</div>
               {/* bar ringkas, segmen bisa diklik */}
               <div style={{ display:'flex', height:30, borderRadius:7, overflow:'hidden', border:'1px solid #eee' }}>
                 {K.map(([k,l,bg,fg])=>{ const n=act.kondisi[k]||0; if(!n) return null; const on=ritmeSel?.kondisi===k && !ritmeSel?.ritme
@@ -621,14 +681,14 @@ export default function CustomerIntelligence() {
               </div>
               {/* daftar kerja */}
               <div style={{ display:'flex', justifyContent:'space-between', alignItems:'baseline', marginBottom:6 }}>
-                <div style={{ fontSize:12, fontWeight:600 }}>Siapa yang harus dihubungi</div>
+                <div style={{ fontSize:12, fontWeight:600 }}>List Follow Up</div>
                 {act.n_telat_list>0 && <button onClick={()=>pickRitme(null,'telat')} style={{ border:'none', background:'none', color:'#d31137', cursor:'pointer', fontSize:11.5, fontWeight:600 }}>Lihat semua {formatNumber(act.n_telat_list)} →</button>}
               </div>
-              {!act.telat_top.length ? <div style={{ color:'#888', fontSize:12, padding:'10px 0' }}>Tidak ada customer telat.</div> : (
+              {!act.telat_top.length ? <div style={{ color:'#888', fontSize:12, padding:'10px 0' }}>Tidak ada customer yang perlu follow up.</div> : (
                 <div style={{ overflow:'auto', flex:1, minHeight:0 }}>
                   <table style={{ width:'100%', borderCollapse:'collapse', fontSize:11.5 }}>
                     <thead><tr style={{ color:'#888', fontSize:10.5, borderBottom:'2px solid #f0f0f0', position:'sticky', top:0, background:'#fff' }}>
-                      {['Customer','Salesperson','Biasanya','Tidak beli','Risiko/bln'].map((h,i)=><th key={h} style={{ padding:'5px 6px', textAlign:i<=1?'left':'right', fontWeight:600, whiteSpace:'nowrap' }}>{h}</th>)}
+                      {['Customer','Salesperson','Siklus Beli','Terakhir Beli','Risiko/bln'].map((h,i)=><th key={h} style={{ padding:'5px 6px', textAlign:i<=1?'left':'right', fontWeight:600, whiteSpace:'nowrap' }}>{h}</th>)}
                     </tr></thead>
                     <tbody>
                       {act.telat_top.map(t=>(
@@ -637,7 +697,7 @@ export default function CustomerIntelligence() {
                             <span onClick={()=>openCustomer(t.customer_code)} style={{ color:'#d31137', cursor:'pointer', fontWeight:600 }}>{t.customer_name}</span></td>
                           <td style={{ padding:'5px 6px', color:'#666', whiteSpace:'nowrap' }}>{t.salesperson||'—'}</td>
                           <td style={{ padding:'5px 6px', textAlign:'right', color:'#666', whiteSpace:'nowrap' }}>{ritmeTxt(t.interval)}</td>
-                          <td style={{ padding:'5px 6px', textAlign:'right', fontWeight:600, color:'#d31137', whiteSpace:'nowrap' }}>{t.days_since} hari</td>
+                          <td style={{ padding:'5px 6px', textAlign:'right', fontWeight:600, color:'#d31137', whiteSpace:'nowrap' }}>{t.days_since} hr lalu</td>
                           <td style={{ padding:'5px 6px', textAlign:'right', whiteSpace:'nowrap' }}>{formatRupiahShort(t.avg_bulan)}</td>
                         </tr>))}
                     </tbody>
