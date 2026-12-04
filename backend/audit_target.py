@@ -70,6 +70,18 @@ def main():
     for p in sorted(pa["persons"], key=lambda x: -x["target_sisa"]):
         print(f"   {p['slp_name'][:28]:28} target {M(p['target']):>9}  sisa-gap {M(p['target_sisa']):>9}  pos {','.join(p['pos'])}")
 
+    # Bandingkan dengan daftar Leaderboard (sales-performance): siapa yang TIDAK muncul -> targetnya tak ikut KPI
+    sp = A.sales_performance(years=str(Y), channels=None, months=",".join(map(str, sorted(months))))
+    lb = {(x.get("slp_name") or "").strip().lower(): x for x in sp["salespeople"]}
+    lbn = {(x.get("name") or "").strip().lower() for x in sp["salespeople"]}
+    print(f"\n=== Leaderboard (sales-performance) : {len(sp['salespeople'])} baris ===")
+    for x in sorted(sp["salespeople"], key=lambda r: -r["revenue"]):
+        print(f"   {str(x['slp_name'])[:28]:28} revenue {M(x['revenue']):>9}  target {M(x.get('target') or 0):>9}  aktif={x.get('aktif')}  spv={x.get('spv')}")
+    miss = [p for p in pa["persons"] if p["slp_name"].strip().lower() not in lb and p["slp_name"].strip().lower() not in lbn]
+    print(f"\nPemegang ber-target yang TIDAK ada di Leaderboard: {len(miss)} orang, Σ sisa-gap {M(sum(p['target_sisa'] for p in miss))}")
+    for p in miss:
+        print(f"   {p['slp_name']:28} revenue pos {M(p['revenue']):>9}  sisa-gap {M(p['target_sisa']):>9}")
+
 
 if __name__ == "__main__":
     main()
