@@ -11,3 +11,8 @@ data_local/
 # Rahasia (kunci database, password) - JANGAN di-commit
 .env
 *.env.local
+
+# Hasil install & build front end - dibuat ulang otomatis (npm install / npm run build)
+frontend/node_modules/
+frontend/dist/
+node_modules/
