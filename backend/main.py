@@ -3,7 +3,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
 import os
 
-load_dotenv()
+# baca backend/.env secara eksplisit (tidak tergantung folder tempat uvicorn dijalankan)
+_ENV = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+load_dotenv(_ENV)
+_sec = (os.getenv("AUTH_SECRET") or "").strip()
+print(f"[config] .env: {_ENV} ({'ada' if os.path.exists(_ENV) else 'TIDAK ADA'}) | "
+      f"AUTH_SECRET: {'OK' if len(_sec) >= 32 else 'BELUM ADA / terlalu pendek'} | "
+      f"database: {'PostgreSQL (DATABASE_URL)' if (os.getenv('DATABASE_URL') or '').strip() else 'Supabase'}", flush=True)
 
 from routers import upload, overview, customers, products, sales, discounts, analytics, settings, export, mapping
 
