@@ -211,7 +211,7 @@ export default function CustomerIntelligence() {
         ['Definisi', ''],
         ['Revenue', 'SUM(New_Row_Total)'],
         ['Ritme Beli Normal', 'median jeda hari antar hari beli'],
-        ['Kondisi Ritme', 'sesuai / telat (>2x ritme, min 14 hari) / baru1x / hilang (>6 bln)'],
+        ['Kondisi Ritme', 'sesuai / telat = perlu follow up (> ritme beli normal) / baru1x / hilang (>180 hari)'],
         ['SP Pemegang Bulan Itu', 'pemegang Kode C customer pada tanggal 15 bulan itu (Tanpa Pemegang bila belum dipetakan)'],
         ['Filter SP/SPV', 'customer yang PERNAH dipegang SP tsb'],
       ]
@@ -382,7 +382,7 @@ export default function CustomerIntelligence() {
         </div>
         {groupMode==='individu' && ritmeSel && (
           <div style={{ display:'flex', alignItems:'center', gap:8, background:'#fdecef', border:'1px solid #f5c2cd', borderRadius:8, padding:'6px 10px', marginBottom:10, fontSize:12 }}>
-            <span>Menampilkan customer{ritmeSel.ritme?<> ritme <b>{ritmeSel.ritme}</b></>:''} yang <b style={{color:'#d31137'}}>{({telat:'telat dari kebiasaan belinya (>2× jeda, min. 14 hari)', hilang:'sudah >6 bulan tak beli', sesuai:'masih sesuai kebiasaan belinya', baru1x:'baru sekali beli'})[ritmeSel.kondisi]}</b></span>
+            <span>Menampilkan customer{ritmeSel.ritme?<> ritme <b>{ritmeSel.ritme}</b></>:''} yang <b style={{color:'#d31137'}}>{({telat:'telat dari kebiasaan belinya (perlu follow up)', hilang:'sudah >6 bulan tak beli', sesuai:'masih sesuai kebiasaan belinya', baru1x:'baru sekali beli'})[ritmeSel.kondisi]}</b></span>
             <button onClick={()=>setRitmeSel(null)} style={{ marginLeft:'auto', border:'1px solid #e5a3b0', background:'#fff', borderRadius:6, padding:'2px 8px', cursor:'pointer', fontSize:11.5 }}>✕ Hapus filter</button>
           </div>
         )}
@@ -604,7 +604,7 @@ export default function CustomerIntelligence() {
                   ? <><b style={{color:'#d31137'}}>{formatNumber(act.n_telat)}</b> customer telat beli dari kebiasaannya · ±<b>{formatRupiahShort(act.risk_telat)}</b>/bulan berisiko.</>
                   : <span style={{color:'#15803d'}}>Tidak ada customer yang telat dari kebiasaan belinya.</span>}
               </div>
-              <div style={{ fontSize:11, color:'#888', marginBottom:10 }}>Telat = belum beli lebih dari 2× jeda biasanya (min. 14 hari), belum &gt;6 bulan.{act.data_cutoff && <> Data per <b style={{color:'#555'}}>{fmtTgl(act.data_cutoff)}</b>.</>} Klik segmen untuk menampilkan customer-nya di tabel.</div>
+              <div style={{ fontSize:11, color:'#888', marginBottom:10 }}>Telat (perlu follow up) = sudah melewati jeda beli biasanya (median), belum &gt;180 hari.{act.data_cutoff && <> Data per <b style={{color:'#555'}}>{fmtTgl(act.data_cutoff)}</b>.</>} Klik segmen untuk menampilkan customer-nya di tabel.</div>
               {/* bar ringkas, segmen bisa diklik */}
               <div style={{ display:'flex', height:30, borderRadius:7, overflow:'hidden', border:'1px solid #eee' }}>
                 {K.map(([k,l,bg,fg])=>{ const n=act.kondisi[k]||0; if(!n) return null; const on=ritmeSel?.kondisi===k && !ritmeSel?.ritme

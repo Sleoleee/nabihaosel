@@ -264,7 +264,8 @@ def build_all(rows, sp_master=None, resolver=None, holder_fn=None):
             "segmen_rfm":"", "status":status,
             "salesperson_utama": _hu, "kode_c": _kc, "salesperson_history": _hist,
             "channel_utama": max(c["ch_rev"].items(), key=lambda x:x[1])[0] if c["ch_rev"] else None,
-            "revenue_at_risk": round(monetary) if status=="Overdue" else 0,
+            # Revenue at Risk = avg belanja/bln aktif customer yang PERLU FOLLOW UP (kondisi_ritme)
+            "revenue_at_risk": round(monetary) if config.kondisi_ritme(days_since, interval) == "followup" else 0,
             "jumlah_bills":bills, "jumlah_kategori_pernah_dibeli":len(c["kats"]),
         }
 
@@ -286,15 +287,14 @@ def build_all(rows, sp_master=None, resolver=None, holder_fn=None):
             continue
         days = d.get("days_since_last_order")
         p = sp_port[sp]; p["n"] += 1
-        if days is None or days <= 90: p["aktif"] += 1
-        elif days <= 180: p["tidak"] += 1
-        else: p["hilang"] += 1
-        # Retensi aktif (Opsi 2): masih dalam ritme beli = telat <= 2x interval normal.
-        # Interval None (customer 1x beli) -> fallback ambang 90 hari.
-        _iv = d.get("interval_normal_hari")
-        _amb = (2 * _iv) if _iv else 90
-        if days is not None and days <= _amb:
-            p["ret_aktif"] += 1
+        # Satu definisi (config.kondisi_ritme): aktif / perlu follow up / hilang. n = aktif + tidak + hilang.
+        _k = config.kondisi_ritme(days, d.get("interval_normal_hari"))
+        if _k == "aktif":
+            p["aktif"] += 1; p["ret_aktif"] += 1
+        elif _k == "followup":
+            p["tidak"] += 1
+        else:
+            p["hilang"] += 1
         r_py = cust_yr[code].get(PY, 0); r_cy = cust_yr[code].get(CY, 0)
         if r_py > 0:
             p["n_yoy"] += 1

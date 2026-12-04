@@ -134,7 +134,7 @@ export default function SalesPerformancePage() {
       const score = (score_ach != null && s.score_active != null && s.score_aov != null)
         ? Math.round((0.5 * score_ach + 0.3 * s.score_active + 0.2 * s.score_aov) * 10) / 10 : s.score
       const grade = score == null ? s.grade : (score >= 80 ? 'A' : score >= 65 ? 'B' : score >= 50 ? 'C' : 'D')
-      return { ...s, target, pct, gap: Math.round(target - (p.revenue ?? s.revenue)), score_ach, score, grade }
+      return { ...s, target, pct, gap: Math.max(0, Math.round(target - (p.revenue ?? s.revenue))), score_ach, score, grade }
     })
   }, [user, data, pa])
   // Stacked bar, di-scope per peran:
@@ -192,8 +192,6 @@ export default function SalesPerformancePage() {
   const meanMonth = revs.length ? (totRev/revs.length)/nMonths : 0
   const medianMonth = (revs.length ? revs[Math.floor(revs.length/2)] : 0) / nMonths
 
-  const quadrantData = scoped.filter(s=>s.pct!=null && s.growth_yoy!=null)
-    .map(s=>({ ...s, x:s.pct, y:s.growth_yoy, z:s.revenue }))
 
   const byRev = [...scoped].sort((a,b)=>b.revenue-a.revenue)
 
@@ -201,7 +199,7 @@ export default function SalesPerformancePage() {
   const teamsScoped = useMemo(() => {
     const m = {}
     scoped.forEach(s => { const t = s.spv || 'Tanpa SPV'; (m[t] = m[t] || { team:t, revenue:0, target:0, members:0 }); m[t].revenue += s.revenue; m[t].target += (s.target||0); m[t].members += 1 })
-    return Object.values(m).map(t => ({ ...t, pct: t.target?Math.round(t.revenue/t.target*1000)/10:null, gap: Math.round(t.target-t.revenue) }))
+    return Object.values(m).map(t => ({ ...t, pct: t.target?Math.round(t.revenue/t.target*1000)/10:null, gap: Math.max(0, Math.round(t.target-t.revenue)) }))
       .sort((a,b)=>(a.team==='Tanpa SPV')-(b.team==='Tanpa SPV') || b.revenue-a.revenue)
   }, [scoped])
 
@@ -324,29 +322,6 @@ export default function SalesPerformancePage() {
         })()}
       </Card>
 
-      {/* Baris 3 — Quadrant Kualitas Pencapaian */}
-      <Card style={{ padding:16 }}>
-        <div style={{ fontSize:13, fontWeight:600, marginBottom:4 }}>Kualitas Pencapaian</div>
-        <div style={{ fontSize:10.5, color:'#aaa', marginBottom:8 }}>X = % achievement · Y = growth YoY · ukuran = revenue. Kanan-bawah = capai target tapi revenue turun (target terlalu rendah).</div>
-        {loading ? <Skeleton height={300}/> : !quadrantData.length ? <div style={{height:300,display:'flex',alignItems:'center',justifyContent:'center',color:'#888',fontSize:13}}>Butuh data target & tahun pembanding</div> : (
-          <ResponsiveContainer width="100%" height={320}>
-            <ScatterChart margin={{ top:10, right:20, bottom:24, left:8 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0"/>
-              <XAxis type="number" dataKey="x" name="% Ach" unit="%" tick={{fontSize:11,fill:'#888'}} label={{value:'% Achievement',position:'insideBottom',offset:-14,fontSize:11,fill:'#888'}}/>
-              <YAxis type="number" dataKey="y" name="Growth YoY" unit="%" tick={{fontSize:11,fill:'#888'}} label={{value:'Growth YoY',angle:-90,position:'insideLeft',fontSize:11,fill:'#888'}}/>
-              <ZAxis type="number" dataKey="z" range={[100,1400]}/>
-              <ReferenceLine x={100} stroke="#bbb" strokeDasharray="4 4"/>
-              <ReferenceLine y={0} stroke="#bbb" strokeDasharray="4 4"/>
-              <Tooltip content={({active,payload})=>{ if(!active||!payload?.length) return null; const d=payload[0].payload
-                return <div style={{background:'#1a1a1a',borderRadius:8,padding:'8px 12px',fontSize:12,color:'#fff'}}><div style={{fontWeight:700}}>{d.name}</div><div>Ach {d.pct}% · Growth {d.growth_yoy}%</div><div style={{color:'#bbb'}}>{formatRupiah(d.revenue)}</div></div> }}/>
-              <Scatter data={quadrantData}>
-                {quadrantData.map((d,i)=><Cell key={i} fill={d.x>=100&&d.y<0?'#f59e0b':d.x>=100?'#15803d':d.y>=0?'#5b6b82':'#d31137'} fillOpacity={0.72}/>)}
-              </Scatter>
-            </ScatterChart>
-          </ResponsiveContainer>
-        )}
-      </Card>
-
       {/* Baris 3.5 — Top 3 penyumbang revenue & top 3 pencapaian target */}
       <div>
         <div style={{ fontSize:15, fontWeight:700, marginBottom:2 }}>Top 3 penyumbang revenue & top 3 pencapaian target</div>
@@ -381,7 +356,7 @@ export default function SalesPerformancePage() {
       <Card style={{ padding:16 }}>
         <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:10 }}>
           <div style={{ fontSize:13, fontWeight:600 }}>Leaderboard Salesperson</div>
-          <button onClick={()=>downloadCSV(sorted.map(s=>({Nama:s.name,SPV:s.spv||'-',Revenue:s.revenue,Pct_Ach:s.pct??'',Gap:s.gap??'',Growth_YoY:s.growth_yoy??'',Bills:s.bills,AOV:s.aov,Customer:s.customers,New:s.customer_new,RevenueAtRisk:s.revenue_at_risk,Tenure_bln:s.tenure_bulan??'',Net_per_Cust:s.net_avg_cust??'',Churn:s.churn_rate??'',Retensi_Aktif:s.retensi_aktif??'',Pct_Cust_Tumbuh:s.pct_cust_tumbuh??'',AOV_ini:s.aov_tahun_ini??'',AOV_lalu:s.aov_tahun_lalu??'',AOV_trend:s.aov_trend??''})),'leaderboard_sales.csv')}
+          <button onClick={()=>downloadCSV(sorted.map(s=>({Nama:s.name,SPV:s.spv||'-',Revenue:s.revenue,Target:s.target??'',Pct_Ach:s.pct??'',Gap:s.gap??'',Bills:s.bills,AOV:s.aov,Pernah_Dipegang:s.n_pernah??'',Dipegang:s.n_dipegang??'',Aktif:s.n_aktif_r??'',Follow_Up:s.n_followup??'',Hilang:s.n_hilang_r??'',Value_at_Risk:s.value_at_risk??'',Value_Lost:s.value_lost??'',New:s.customer_new,Lama_Aktif_bln:s.tenure_bulan??'',Pct_Aktif:s.pct_active??'',Skor:s.score??'',Grade:s.grade??''})),'leaderboard_sales.csv')}
             style={{ ...selStyle, fontSize:12 }}>⬇ Export CSV</button>
         </div>
         {loading ? <Skeleton height={240}/> : (
@@ -392,20 +367,20 @@ export default function SalesPerformancePage() {
                 <Hdr label="SPV" left info="Supervisor yang membawahi Kode C yang dipegang, pada periode aktif (dari mapping SPV→Kode C)." />
                 <Hdr label="Revenue" extra={sel('revenue')} info="Σ New_Row_Total dari customer yang dia pegang (sesuai filter). Total penjualan." />
                 <Hdr label="% Ach" extra={sel('pct')} info="Revenue ÷ Target × 100. Target = SISA GAP saat serah-terima (target pos penuh − realisasi pemegang sebelumnya). SP yang masuk tengah periode dinilai dari sisa yang harus dikejar." />
-                <Hdr label="Gap" info="Target − Revenue. Sisa menuju target (negatif = sudah melampaui)." />
-                <Hdr label="Growth YoY" extra={sel('growth_yoy')} info="(Revenue periode ini − bulan yang sama tahun lalu) ÷ tahun lalu. '–' bila tak ada baseline (mapping mulai 2026, 2025 tanpa pemegang)." />
+                <Hdr label="Gap" extra={sel('gap')} info="Target − Revenue: sisa menuju target periode. 0 = target sudah tercapai." />
                 <Hdr label="MoM" info="(Revenue bulan terakhir − bulan sebelumnya) ÷ bulan sebelumnya. Perubahan bulan ke bulan." />
                 <Hdr label="Bills" extra={sel('bills')} info="COUNT(DISTINCT nota). Jumlah transaksi/nota, bukan jumlah barang." />
                 <Hdr label="AOV" info="Revenue ÷ Bills. Rata-rata nilai per nota (Average Order Value)." />
-                <Hdr label="Cust" info="Jumlah customer dalam portofolio (customer yang pemegang utamanya = dia)." />
+                <Hdr label="Pernah Dipegang" extra={sel('n_pernah')} info="Semua customer yang PERNAH dia pegang (riwayat mapping Kode C), termasuk yang sudah pindah ke SP lain. Selisih dgn 'Dipegang' = sudah diserahkan." />
+                <Hdr label="Dipegang" extra={sel('n_dipegang')} info="Customer yang Kode C-nya SEDANG dia pegang. = Aktif + Follow Up + Hilang. Kondisi per tanggal data terakhir (tidak ikut periode)." />
+                <Hdr label="Aktif" extra={sel('n_aktif_r')} info="Customer dipegang yang masih belanja sesuai ritmenya: hari sejak beli terakhir ≤ ritme beli normal (median jeda). Baru 1x beli: ≤90 hari. Kondisi per tanggal data terakhir (tidak ikut periode)." />
+                <Hdr label="Follow Up" extra={sel('n_followup')} info="Customer dipegang yang sudah melewati ritme beli normalnya, tapi belum >180 hari. Perlu dihubungi. Kondisi per tanggal data terakhir (tidak ikut periode)." />
+                <Hdr label="Hilang" extra={sel('n_hilang_r')} info="Customer dipegang yang >180 hari tidak belanja. Kondisi per tanggal data terakhir (tidak ikut periode)." />
+                <Hdr label="Value at Risk" extra={sel('value_at_risk')} info="Σ rata-rata belanja per bulan aktif dari customer Follow Up. Potensi omzet per bulan yang terancam bila tak dihubungi." />
+                <Hdr label="Value Lost" extra={sel('value_lost')} info="Σ rata-rata belanja per bulan aktif dari customer Hilang. Omzet per bulan yang sudah hilang." />
                 <Hdr label="New" info="Customer yang transaksi PERTAMA sepanjang sejarahnya jatuh di periode ini." />
-                <Hdr label="At Risk" info="Σ avg belanja/bulan dari customer berstatus Overdue yang dia pegang. Potensi revenue hilang bila tak ditindak." />
                 <Hdr label="Lama Aktif (bln)" info="Tenure: jumlah bulan sejak transaksi pertama salesperson sampai bulan data terakhir." />
-                <Hdr label="Net/Cust" info="Revenue ÷ jumlah customer. Rata-rata kontribusi per customer." />
-                <Hdr label="Churn" info="n_hilang ÷ total customer. Hilang = >180 hari tak beli. % portofolio yang sudah lama tak bertransaksi." />
-                <Hdr label="Retensi" info="Retensi aktif: % customer yang masih dalam ritme belinya (telat ≤ 2× interval beli normal). Makin tinggi makin sehat." />
-                <Hdr label="%Tumbuh" info="Customer yang revenue tahun ini > tahun lalu ÷ customer yang sudah ada tahun lalu. % customer yang belanjanya naik." />
-                <Hdr label="AOV Δ" info="(AOV tahun ini − AOV tahun lalu) ÷ tahun lalu. Tren nilai per nota." />
+                <Hdr label="% Aktif" extra={sel('pct_active')} info="Aktif ÷ Dipegang. % customer yang masih belanja sesuai ritmenya. Komponen skor (bobot 30%)." />
               </tr></thead>
               <tbody>
                 {sorted.map((s,i)=>(
@@ -417,18 +392,19 @@ export default function SalesPerformancePage() {
                     <td style={{ ...td, textAlign:'left', color:'#888', fontSize:11 }}>{s.spv?.replace('SPV ','')||'-'}</td>
                     <td style={td}>{formatRupiahShort(s.revenue)}</td>
                     <td style={{ ...td, color:pctColor(s.pct), fontWeight:600 }}>{s.pct!=null?`${s.pct}%`:'-'}</td>
-                    <td style={{ ...td, color:'#888' }}>{s.gap!=null?formatRupiahShort(s.gap):'-'}</td>
-                    <td style={{ ...td, color:growthColor(s.growth_yoy), fontWeight:600 }}>{s.growth_yoy!=null?`${s.growth_yoy>0?'▲':'▼'}${Math.abs(s.growth_yoy)}%`:'-'}</td>
+                    <td style={{ ...td, color: s.gap===0?'#15803d':'#888', fontWeight: s.gap===0?600:400 }}>{s.gap==null?'-':s.gap===0?'0 ✓':formatRupiahShort(s.gap)}</td>
                     {(()=>{ const mom=momOf(trend?.[s.name], selMonths ? Math.max(...selMonths) : 12); return <td style={{ ...td, color:growthColor(mom), fontWeight:600 }}>{mom!=null?`${mom>0?'▲':'▼'}${Math.abs(mom)}%`:'-'}</td> })()}
                     <td style={td}>{formatNumber(s.bills)}</td><td style={td}>{formatRupiahShort(s.aov)}</td>
-                    <td style={td}>{s.customers}</td><td style={td}>{s.customer_new}</td>
-                    <td style={{ ...td, color:s.revenue_at_risk>0?'#d31137':'#888' }}>{formatRupiahShort(s.revenue_at_risk)}</td>
+                    <td style={td}>{s.n_pernah ?? '-'}</td>
+                    <td style={{ ...td, fontWeight:600 }}>{s.n_dipegang ?? '-'}</td>
+                    <td style={{ ...td, color:'#15803d' }}>{s.n_aktif_r ?? '-'}</td>
+                    <td style={{ ...td, color:s.n_followup?'#b45309':'#bbb', fontWeight:s.n_followup?600:400 }}>{s.n_followup ?? '-'}</td>
+                    <td style={{ ...td, color:s.n_hilang_r?'#888':'#bbb' }}>{s.n_hilang_r ?? '-'}</td>
+                    <td style={{ ...td, color:s.value_at_risk>0?'#d31137':'#bbb', fontWeight:600 }}>{formatRupiahShort(s.value_at_risk||0)}</td>
+                    <td style={{ ...td, color:s.value_lost>0?'#666':'#bbb' }}>{formatRupiahShort(s.value_lost||0)}</td>
+                    <td style={td}>{s.customer_new}</td>
                     <td style={{ ...td, color:'#888' }}>{s.tenure_bulan!=null?`${s.tenure_bulan} bln`:'-'}</td>
-                    <td style={td}>{s.net_avg_cust?formatRupiahShort(s.net_avg_cust):'-'}</td>
-                    <td style={{ ...td, color:(s.churn_rate>0.3?'#d31137':s.churn_rate>0.15?'#d08700':'#15803d'), fontWeight:600 }}>{s.churn_rate!=null?`${Math.round(s.churn_rate*100)}%`:'-'}</td>
-                    {(()=>{ const ra=s.retensi_aktif; return <td style={{ ...td, color:(ra==null?'#888':ra>=0.7?'#15803d':ra>=0.5?'#d08700':'#d31137'), fontWeight:600 }}>{ra!=null?`${Math.round(ra*100)}%`:'-'}</td> })()}
-                    <td style={td}>{s.pct_cust_tumbuh!=null?`${Math.round(s.pct_cust_tumbuh*100)}%`:'-'}</td>
-                    <td style={{ ...td, color:growthColor(s.aov_trend!=null?Math.round(s.aov_trend*100):null), fontWeight:600 }}>{s.aov_trend!=null?`${s.aov_trend>0?'▲':'▼'}${Math.abs(Math.round(s.aov_trend*100))}%`:'-'}</td>
+                    {(()=>{ const pa=s.pct_active; return <td style={{ ...td, color:(pa==null?'#888':pa>=70?'#15803d':pa>=50?'#d08700':'#d31137'), fontWeight:600 }}>{pa!=null?`${Math.round(pa)}%`:'-'}</td> })()}
                   </tr>
                 ))}
               </tbody>
@@ -556,8 +532,8 @@ function SalesDrawer({ s, channels, initYear, onClose }) {
   const kpi = [
     ['Revenue', formatRupiahShort(s.revenue)], ['Target', s.target?formatRupiahShort(s.target):'-'],
     ['% Ach', s.pct!=null?`${s.pct}%`:'-'], ['Gap', s.gap!=null?formatRupiahShort(s.gap):'-'],
-    ['Bills', formatNumber(s.bills)], ['AOV', formatRupiahShort(s.aov)],
-    ['Customer', `${s.n_aktif??'?'}/${s.customers} aktif`], ['Retensi aktif', s.pct_active!=null?`${s.pct_active}%`:'-'],
+    ['Bills', formatNumber(s.bills)], ['Growth AOV', s.aov_growth!=null?`${s.aov_growth>0?'▲':'▼'}${Math.abs(s.aov_growth)}%`:'-'],
+    ['Customer', `${s.n_aktif_r??'?'}/${s.n_dipegang??'?'} aktif`], ['% Customer Aktif', s.pct_active!=null?`${s.pct_active}%`:'-'],
     ['Retensi YoY', s.retention_rate!=null?`${Math.round(s.retention_rate*100)}%`:'-'], ['Churn', s.churn_rate!=null?`${Math.round(s.churn_rate*100)}%`:'-'],
   ]
 
@@ -582,7 +558,7 @@ function SalesDrawer({ s, channels, initYear, onClose }) {
             {d.matrix.map((r,ri)=>(
               <tr key={ri} style={{ borderTop:'1px solid #f5f5f5' }}>
                 <td style={nameCol} title={r.customer_name}>{r.customer_name}
-                  {r.status==='Overdue'&&<span style={{ marginLeft:5, fontSize:9, color:'#d31137' }}>overdue</span>}
+                  {r.status==='Follow Up'&&<span style={{ marginLeft:5, fontSize:9, fontWeight:700, color:'#b45309' }}>Follow Up</span>}{r.status==='Hilang'&&<span style={{ marginLeft:5, fontSize:9, color:'#999' }}>Hilang</span>}
                   {r.status==='Lost'&&<span style={{ marginLeft:5, fontSize:9, color:'#bbb' }}>lost</span>}
                 </td>
                 {r.months.map((v,mi)=>{
@@ -645,10 +621,10 @@ function SalesDrawer({ s, channels, initYear, onClose }) {
                 <div style={{ fontSize:20, fontWeight:800, lineHeight:1 }}>{s.grade}</div>
                 <div style={{ fontSize:11 }}>{s.score}</div>
               </div>
-              <div style={{ fontSize:11, color:'#777' }}>Skor komposit 0–100<br/>Ketercapaian 50% · %Active 30% · AOV 20%</div>
+              <div style={{ fontSize:11, color:'#777' }}>Skor komposit 0–100<br/>Ketercapaian 50% · % Customer Aktif 30% · AOV 20%</div>
             </div>
             <Bar3 label="Ketercapaian (vs target)" val={s.score_ach} raw={s.pct!=null?`${s.pct}%`:null} />
-            <Bar3 label="Retensi aktif (≤2× interval)" val={s.score_active} raw={s.pct_active!=null?`${s.pct_active}%`:null} />
+            <Bar3 label="% Customer Aktif (sesuai ritme)" val={s.score_active} raw={s.pct_active!=null?`${s.pct_active}%`:null} />
             <Bar3 label="AOV (persentil antar-SP)" val={s.score_aov} raw={formatRupiahShort(s.aov)} />
           </div>
         ) : (
@@ -691,7 +667,7 @@ function SalesDrawer({ s, channels, initYear, onClose }) {
                   {d.customers_held.slice(0,50).map((c,i)=>(
                     <tr key={i} style={{ borderBottom:'1px solid #f5f5f5' }}>
                       <td style={{ padding:'5px 8px' }}>{c.customer_name}
-                        {c.status==='Overdue'&&<span style={{ marginLeft:5, fontSize:9, color:'#d31137' }}>overdue</span>}
+                        {c.status==='Follow Up'&&<span style={{ marginLeft:5, fontSize:9, fontWeight:700, color:'#b45309' }}>Follow Up</span>}{c.status==='Hilang'&&<span style={{ marginLeft:5, fontSize:9, color:'#999' }}>Hilang</span>}
                         {c.status==='Lost'&&<span style={{ marginLeft:5, fontSize:9, color:'#999' }}>lost</span>}</td>
                       <td style={{ padding:'5px 8px', textAlign:'right', color:'#666', whiteSpace:'nowrap' }}>{formatRupiahShort(c.revenue)}</td>
                     </tr>

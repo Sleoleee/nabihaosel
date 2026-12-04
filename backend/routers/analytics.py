@@ -232,7 +232,7 @@ def sales_performance(years: Optional[str] = Query(None), channels: Optional[str
     months_present = set()   # (tahun,bulan) di periode terpilih -> jumlah bulan
     months_available = sorted({int(r.get("bulan") or 0) for r in asp
                                if int(r["tahun"]) == max(yrs) and float(r.get("revenue") or 0)} - {0})
-    agg = defaultdict(lambda: {"rev":0.0,"rev_prev":0.0,"rev_tgt":0.0,"bills":0,
+    agg = defaultdict(lambda: {"rev":0.0,"rev_prev":0.0,"bills_prev":0,"rev_tgt":0.0,"bills":0,
                                "new":0,"repeat":0,"react":0,"rev_new":0.0})
     for r in asp:
         y = int(r["tahun"]); s = r["slp_name"]
@@ -252,17 +252,27 @@ def sales_performance(years: Optional[str] = Query(None), channels: Optional[str
             a["react"] += int(r.get("customer_reactivated") or 0)
             a["rev_new"] += float(r.get("revenue_new") or 0)
         elif y in prev:
-            a["rev_prev"] += rev
+            a["rev_prev"] += rev; a["bills_prev"] += int(r.get("bills") or 0)
 
-    # Portfolio dari dim_customer (customer utama per salesperson)
-    dc = _fetch_all_rows("dim_customer", "salesperson_utama,status,revenue_at_risk,total_revenue")
-    port = defaultdict(lambda: {"custs":0,"overdue":0,"at_risk":0.0})
+    # Portofolio (kondisi per tanggal data terakhir, TIDAK ikut periode) dari dim_customer:
+    # pernah = pernah dipegang (riwayat); now = dipegang saat ini = aktif + followup + hilang.
+    # Value at Risk / Lost = Σ avg belanja per bulan aktif customer followup / hilang.
+    dc = _fetch_all_rows("dim_customer", "salesperson_utama,salesperson_history,days_since_last_order,"
+                                         "interval_normal_hari,avg_spending_per_month_active")
+    port = defaultdict(lambda: {"pernah":0,"now":0,"aktif":0,"followup":0,"hilang":0,"var":0.0,"lost":0.0})
     for c in dc:
-        s = c.get("salesperson_utama")
-        if not s: continue
-        p = port[s]; p["custs"] += 1
-        if c.get("status") == "Overdue":
-            p["overdue"] += 1; p["at_risk"] += float(c.get("revenue_at_risk") or 0)
+        cur = c.get("salesperson_utama")
+        ever = {cur} if cur else set()
+        ever |= {h.get("slp_name") for h in (c.get("salesperson_history") or []) if h.get("slp_name")}
+        for e in ever:
+            port[e]["pernah"] += 1
+        if not cur: continue
+        p = port[cur]; p["now"] += 1
+        k = config.kondisi_ritme(c.get("days_since_last_order"), c.get("interval_normal_hari"))
+        p[k] += 1
+        mon = float(c.get("avg_spending_per_month_active") or 0)
+        if k == "followup": p["var"] += mon
+        elif k == "hilang": p["lost"] += mon
 
     # Grup & target dibaca LIVE dari settings (per tahun terpilih terbaru).
     # Kalau beberapa tahun dipilih, pengelompokan memakai tahun terbaru agar tak ambigu.
@@ -311,7 +321,9 @@ def sales_performance(years: Optional[str] = Query(None), channels: Optional[str
         target = slp_target.get(s, 0) if use_map_target else btmap.get(s, settings_store.effective_target(s, tmap) if s in tmap else 0)
         rev = round(a["rev"])
         ach_rev = rev if use_map_target else a["rev_tgt"]   # basis pencapaian
-        pf = port.get(s, {"custs":0,"overdue":0,"at_risk":0.0})
+        pf = port.get(s) or {"pernah":0,"now":0,"aktif":0,"followup":0,"hilang":0,"var":0.0,"lost":0.0}
+        aov_prev = (a["rev_prev"] / a["bills_prev"]) if a["bills_prev"] else None
+        aov_cur = (rev / a["bills"]) if a["bills"] else None
         salespeople.append({
             "slp_name": s, "name": name, "spv": spv, "org_channel": org_channel,
             "aktif": settings_store.is_aktif(s, reg),
@@ -320,13 +332,18 @@ def sales_performance(years: Optional[str] = Query(None), channels: Optional[str
             "revenue": rev, "revenue_prev": round(a["rev_prev"]),
             "growth_yoy": _pct(rev, a["rev_prev"]),
             "bills": a["bills"], "aov": round(rev/a["bills"]) if a["bills"] else 0,
-            "customers": pf["custs"], "customer_new": a["new"],
+            "customers": pf["now"], "customer_new": a["new"],
+            "n_pernah": pf["pernah"], "n_dipegang": pf["now"], "n_aktif_r": pf["aktif"],
+            "n_followup": pf["followup"], "n_hilang_r": pf["hilang"],
+            "value_at_risk": round(pf["var"]), "value_lost": round(pf["lost"]),
+            "aov_prev": round(aov_prev) if aov_prev else None,
+            "aov_growth": round((aov_cur - aov_prev) / aov_prev * 100, 1) if (aov_prev and aov_cur) else None,
             "customer_repeat": a["repeat"], "customer_reactivated": a["react"],
             "revenue_new": round(a["rev_new"]),
-            "overdue_customers": pf["overdue"], "revenue_at_risk": round(pf["at_risk"]),
+            "overdue_customers": pf["followup"], "revenue_at_risk": round(pf["var"]),
             "revenue_bulan_target": round(ach_rev),
             "target": round(target), "pct": round(ach_rev/target*100, 1) if target else None,
-            "gap": round(target - ach_rev) if target else None,
+            "gap": max(0, round(target - ach_rev)) if target else None,   # sudah tercapai -> 0
             "tenure_bulan": (dd := dsp.get(s, {})).get("tenure_bulan"),
             "first_txn": dd.get("first_txn"), "tipe": dd.get("tipe"),
             "n_customer_portfolio": dd.get("n_customer"), "n_aktif": dd.get("n_aktif"),
@@ -346,8 +363,8 @@ def sales_performance(years: Optional[str] = Query(None), channels: Optional[str
     # Fallback ke n_aktif/total (90 hari) kalau retensi_aktif belum ada di cache.
     for s in salespeople:
         nc = s.get("n_customer_portfolio") or 0
-        ra = s.get("retensi_aktif")
-        s["pct_active"] = round(ra * 100, 1) if ra is not None else (round((s.get("n_aktif") or 0) / nc * 100, 1) if nc else None)
+        # % customer aktif (sesuai ritme) = aktif ÷ dipegang saat ini — dihitung live, satu definisi.
+        s["pct_active"] = round(s["n_aktif_r"] / s["n_dipegang"] * 100, 1) if s.get("n_dipegang") else None
     scored = [s for s in salespeople
               if not s["is_non_person"] and s["slp_name"] != "Tanpa Pemegang"
               and s.get("target") and s.get("pct") is not None]
@@ -377,7 +394,7 @@ def sales_performance(years: Optional[str] = Query(None), channels: Optional[str
         ttgt = sum(m["target"] for m in members)
         teams.append({"team": t, "revenue": round(trev), "target": round(ttgt),
                       "pct": round(trev_tgt/ttgt*100, 1) if ttgt else None,
-                      "gap": round(ttgt - trev_tgt), "members": len(members)})
+                      "gap": max(0, round(ttgt - trev_tgt)), "members": len(members)})
 
     return {"salespeople": salespeople, "teams": teams, "group_year": gyear,
             "n_months": len(months_present) or 1,
@@ -1383,10 +1400,11 @@ def salesperson_months(slp: str = Query(...), year: int = Query(...),
     names, status = {}, {}
     for j in range(0, len(codes), 200):
         sub = codes[j:j+200]
-        dd = db.table("dim_customer").select("customer_code,customer_name,status").in_("customer_code", sub).execute().data or []
+        dd = db.table("dim_customer").select("customer_code,customer_name,days_since_last_order,interval_normal_hari").in_("customer_code", sub).execute().data or []
+        _lbl = {"aktif": "Aktif", "followup": "Follow Up", "hilang": "Hilang"}
         for c in dd:
             names[c["customer_code"]] = c.get("customer_name") or c["customer_code"]
-            status[c["customer_code"]] = c.get("status")
+            status[c["customer_code"]] = _lbl[config.kondisi_ritme(c.get("days_since_last_order"), c.get("interval_normal_hari"))]
 
     monthly, contributors = [], {}
     prev = None
@@ -1556,10 +1574,9 @@ def _ritme(iv):
             else "2 Bulanan" if iv <= 60 else ">2 Bulan")
 
 def _kondisi_ritme(c):
-    """sesuai / telat / hilang.
-    telat  = beli terakhir > max(2 x ritme, 14 hari) dan belum >180 hari (toleransi agar
-             customer ber-ritme sangat cepat tak langsung dicap telat; selaras Retensi Aktif).
-    hilang = beli terakhir > 180 hari."""
+    """sesuai / telat / baru1x / hilang — selaras config.kondisi_ritme.
+    telat  = beli terakhir > ritme beli normal (median jeda) dan belum >180 hari (= perlu follow up).
+    hilang = beli terakhir > 180 hari. baru1x = belum punya ritme (baru sekali beli)."""
     d = c.get("days_since_last_order"); iv = c.get("interval_normal_hari")
     if d is None:
         return "hilang"
@@ -1568,7 +1585,7 @@ def _kondisi_ritme(c):
         return "hilang"
     if not iv:
         return "baru1x"          # belum punya ritme: baru sekali beli (atau semua nota di 1 hari)
-    if d > max(2 * float(iv), 14):
+    if d > float(iv):
         return "telat"
     return "sesuai"
 

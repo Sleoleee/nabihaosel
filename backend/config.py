@@ -135,3 +135,25 @@ def is_non_person_slp(slp_name):
     if s.startswith("-"):        # mis. '-No Sales Employee-'
         return True
     return False
+
+
+# --- Kondisi ritme beli (SATU definisi untuk seluruh dashboard) ---
+# aktif    : hari sejak beli terakhir <= ritme beli normal (median jeda antar hari beli)
+# followup : > ritme normal, tapi <= HILANG_HARI
+# hilang   : > HILANG_HARI
+# Customer tanpa ritme (baru 1x beli): <= BARU1X_AKTIF_HARI dianggap aktif, sisanya followup/hilang.
+HILANG_HARI = 180
+BARU1X_AKTIF_HARI = 90
+
+
+def kondisi_ritme(days_since, interval):
+    """'aktif' | 'followup' | 'hilang' (lihat aturan di atas)."""
+    if days_since is None:
+        return "hilang"
+    d = float(days_since)
+    if d > HILANG_HARI:
+        return "hilang"
+    if not interval:
+        return "aktif" if d <= BARU1X_AKTIF_HARI else "followup"
+    return "followup" if d > float(interval) else "aktif"
+
