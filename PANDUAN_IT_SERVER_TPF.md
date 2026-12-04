@@ -51,10 +51,9 @@ AUTH_SECRET=<hasil-perintah-di-atas>
 # Domain front end yang boleh memanggil API (pisahkan koma bila lebih dari satu)
 ALLOWED_ORIGINS=https://sandbox-sales.tigapilarfamilia.com
 
-# SEMENTARA, hanya untuk menyalin data dari Supabase (langkah 5). Hapus setelah selesai.
-SUPABASE_URL=<dikirim terpisah oleh Osel>
-SUPABASE_SERVICE_KEY=<dikirim terpisah oleh Osel>
 ```
+
+> Tidak ada lagi `SUPABASE_URL` / `SUPABASE_SERVICE_KEY` — Supabase sudah tidak dipakai.
 
 > Bila password database mengandung karakter `@ : / ? # %`, tulis dalam bentuk URL-encode
 > (mis. `@` → `%40`) di dalam `DATABASE_URL`.
@@ -71,21 +70,27 @@ pip install -r requirements.txt
 
 Library baru di versi ini: `psycopg[binary]` (driver PostgreSQL) dan `PyJWT` (token login).
 
-## 5. Buat tabel & salin data dari Supabase
+## 5. Pulihkan data dari file backup
+
+Data dikirim Osel sebagai **1 file backup PostgreSQL**: `sales_dashboard.dump`
+(dibuat dari database yang sudah diverifikasi cocok 100% dengan data lama). Kirim/terima lewat jalur privat.
+
+Pulihkan ke database **yang masih kosong** (langkah 1), lalu lengkapi tabel:
 
 ```bash
+pg_restore --no-owner --no-privileges -U sales_app -h localhost -d sales_dashboard sales_dashboard.dump
 cd backend
-python setup_postgres.py          # buat semua tabel (aman diulang, tidak menghapus data)
-python migrate_from_supabase.py   # salin SELURUH data dari Supabase (Supabase hanya dibaca)
+python setup_postgres.py          # memastikan semua tabel/index ada (aman diulang, tidak menghapus data)
 ```
 
-Hasil yang benar di akhir `migrate_from_supabase.py`:
+Cek cepat jumlah data (harus > 0):
 
-```
-✓ SEMUA TABEL COCOK.
+```sql
+SELECT COUNT(*) FROM dim_customer;
+SELECT COUNT(*), SUM(revenue) FROM agg_customer_month;
 ```
 
-(Script membandingkan jumlah baris & total revenue tiap tabel Supabase vs PostgreSQL.)
+Setelah dipulihkan, **hapus file `sales_dashboard.dump` dari server** (atau simpan di lokasi backup yang terlindungi).
 
 ## 6. Buat akun login
 
@@ -127,9 +132,8 @@ Document root web server tetap ke `frontend/dist`.
 
 ## 10. Setelah semua cocok
 
-1. Hapus baris `SUPABASE_URL` dan `SUPABASE_SERVICE_KEY` dari `backend/.env`, restart back end.
-2. Kabari Osel → project Supabase akan dihapus dan kuncinya dicabut.
-3. Disarankan: backup harian database, mis. `pg_dump -Fc sales_dashboard > backup_$(date +%F).dump`.
+1. Kabari Osel → project Supabase (sudah di-pause) akan dihapus permanen.
+2. Disarankan: backup harian database, mis. `pg_dump -Fc sales_dashboard > backup_$(date +%F).dump`.
 
 ---
 
