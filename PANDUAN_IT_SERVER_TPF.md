@@ -1,19 +1,16 @@
-# Panduan Pemasangan — Sales Dashboard di Server TPF
+# Panduan Pemasangan Sales Dashboard di Server TPF
 
-Panduan ini memindahkan Sales Dashboard sepenuhnya ke server TPF:
+Dokumen ini berisi langkah pemasangan versi terbaru Sales Dashboard di server TPF. Ada dua perubahan utama di versi ini, sesuai masukan dari hasil review sebelumnya.
 
-1. **Database** pindah dari Supabase ke **PostgreSQL di server TPF** (tidak ada lagi layanan pihak ketiga).
-2. **API back end** wajib login: token JWT, password ter-hash, hak akses per peran dicek di server, CORS dibatasi.
+Pertama, database tidak lagi memakai Supabase. Semua data sekarang disimpan di PostgreSQL milik server TPF sendiri.
 
-Kode ada di branch **`production`** repo `Sleoleee/nabihaosel`.
-Back end: Python (FastAPI), entry `backend/passenger_wsgi.py` (cPanel) / `backend/main.py` (uvicorn).
-Front end: React + Vite, hasil build statis di `frontend/dist`.
+Kedua, API back end sekarang wajib login. Setiap permintaan data harus membawa token yang didapat setelah login, password disimpan dalam bentuk ter-hash, dan hak akses tiap pengguna diperiksa di server.
 
----
+Kodenya ada di branch `production` pada repo `Sleoleee/nabihaosel`. Back end memakai Python (FastAPI) dengan file utama `backend/passenger_wsgi.py` untuk cPanel, atau `backend/main.py` bila dijalankan dengan uvicorn. Front end memakai React + Vite, dan hasil build-nya berada di folder `frontend/dist`.
 
-## 1. Siapkan database PostgreSQL
+## 1. Menyiapkan database PostgreSQL
 
-Buat 1 database + 1 user khusus aplikasi (contoh nama; di cPanel nama biasanya diberi prefix akun):
+Mohon dibuatkan satu database dan satu user khusus untuk aplikasi ini. Nama di bawah hanya contoh. Di cPanel biasanya nama database dan user otomatis diberi awalan nama akun, jadi silakan disesuaikan.
 
 ```sql
 CREATE DATABASE sales_dashboard;
@@ -23,22 +20,22 @@ GRANT ALL PRIVILEGES ON DATABASE sales_dashboard TO sales_app;
 GRANT ALL ON SCHEMA public TO sales_app;
 ```
 
-Versi PostgreSQL 13 ke atas sudah cukup (diuji di 16).
+PostgreSQL versi 13 ke atas sudah cukup.
 
-## 2. Ambil kode terbaru
+## 2. Mengambil kode terbaru
 
-Di folder repo pada server:
+Jalankan di folder repo pada server:
 
 ```bash
 git checkout -- frontend/dist frontend/node_modules 2>/dev/null   # kembalikan folder build lama (sekali saja)
 git pull origin production
 ```
 
-> Mulai versi ini `frontend/dist` dan `frontend/node_modules` **tidak lagi disimpan di GitHub**
-> (dibuat oleh `npm install` / `npm run build`). Pull pertama akan menghapus folder lama itu —
-> langsung lanjut ke langkah build di bawah. Pull berikutnya tidak akan bentrok lagi.
+Mulai versi ini, folder `frontend/dist` dan `frontend/node_modules` sudah tidak disimpan di GitHub karena keduanya dibuat ulang saat `npm install` dan `npm run build`. Pada pull pertama kedua folder lama itu akan terhapus, jadi setelahnya langsung lanjut ke langkah build di bawah. Untuk pull berikutnya tidak akan ada bentrok lagi.
 
-## 3. Konfigurasi back end — file `backend/.env`
+## 3. Mengisi konfigurasi back end
+
+Buat atau ubah file `backend/.env` dengan isi berikut:
 
 ```ini
 # Database PostgreSQL TPF
@@ -50,33 +47,30 @@ AUTH_SECRET=<hasil-perintah-di-atas>
 
 # Domain front end yang boleh memanggil API (pisahkan koma bila lebih dari satu)
 ALLOWED_ORIGINS=https://sandbox-sales.tigapilarfamilia.com
-
 ```
 
-> Tidak ada lagi `SUPABASE_URL` / `SUPABASE_SERVICE_KEY` — Supabase sudah tidak dipakai.
+Beberapa catatan:
 
-> Bila password database mengandung karakter `@ : / ? # %`, tulis dalam bentuk URL-encode
-> (mis. `@` → `%40`) di dalam `DATABASE_URL`.
-> File `.env` jangan pernah di-commit (sudah ada di `.gitignore`).
+- Variabel `SUPABASE_URL` dan `SUPABASE_SERVICE_KEY` tidak dipakai lagi, jadi boleh dihapus kalau masih ada.
+- Kalau password database mengandung karakter `@ : / ? # %`, karakter tersebut perlu ditulis dalam bentuk URL-encode di dalam `DATABASE_URL`. Contohnya `@` ditulis `%40`.
+- File `.env` berisi data rahasia, jadi mohon jangan di-commit ke GitHub. File ini sudah masuk `.gitignore`.
 
-## 4. Install library Python
+## 4. Memasang library Python
 
-Di virtualenv aplikasi Python (cPanel: *Setup Python App* → environment aplikasi ini):
+Jalankan di virtualenv aplikasi Python. Di cPanel, ini adalah environment dari aplikasi di menu Setup Python App.
 
 ```bash
 cd backend
 pip install -r requirements.txt
 ```
 
-Library baru di versi ini: `psycopg[binary]` (driver PostgreSQL) dan `PyJWT` (token login).
+Ada dua library baru di versi ini, yaitu `psycopg[binary]` sebagai driver PostgreSQL dan `PyJWT` untuk token login.
 
-## 5. Pulihkan tabel & data dari file backup
+## 5. Memulihkan tabel dan data
 
-Data dikirim Osel sebagai **1 file**: `sales_dashboard.sql` (struktur tabel + data, format teks SQL — bisa dibaca
-PostgreSQL versi berapa pun). File dibuat dari database yang sudah diverifikasi cocok 100% dengan data lama.
-Kirim/terima lewat jalur privat.
+Datanya akan saya kirim terpisah lewat jalur pribadi dalam bentuk satu file bernama `sales_dashboard.sql`. File ini berisi struktur tabel sekaligus datanya, dalam format teks SQL sehingga bisa dibaca PostgreSQL versi berapa pun. Isinya sudah saya cocokkan dan sama persis dengan data lama.
 
-Pulihkan ke database **yang masih kosong** (langkah 1):
+Silakan pulihkan ke database yang dibuat di langkah 1, selagi database tersebut masih kosong:
 
 ```bash
 psql -U sales_app -h localhost -d sales_dashboard -f /path/ke/sales_dashboard.sql
@@ -84,36 +78,40 @@ cd backend
 python setup_postgres.py      # melengkapi tabel/index yang belum ada (aman diulang, tidak menghapus data)
 ```
 
-> Bila psql versi lama menampilkan `invalid command \restrict` atau `unrecognized configuration parameter
-> "transaction_timeout"`, **abaikan** — itu baris pengaturan dari pg_dump versi baru; tabel & data tetap masuk.
-> Error lain (mis. `permission denied`) → pastikan user `sales_app` punya hak di schema `public` (langkah 1).
+Kalau psql menampilkan pesan `invalid command \restrict` atau `unrecognized configuration parameter "transaction_timeout"`, pesan tersebut bisa diabaikan. Itu hanya baris pengaturan dari pg_dump versi baru, dan tabel serta datanya tetap masuk. Kalau muncul pesan lain seperti `permission denied`, biasanya user `sales_app` belum mendapat hak di schema `public` (lihat langkah 1).
 
-Cek cepat jumlah data (harus > 0):
+Untuk memastikan data sudah masuk, kedua query berikut seharusnya menghasilkan angka di atas nol:
 
 ```sql
 SELECT COUNT(*) FROM dim_customer;
 SELECT COUNT(*), SUM(revenue) FROM agg_customer_month;
 ```
 
-Setelah selesai, **hapus file `sales_dashboard.sql` dari server** (atau simpan di lokasi backup yang terlindungi).
+Setelah selesai, file `sales_dashboard.sql` mohon dihapus dari server, atau disimpan di lokasi backup yang aman.
 
-## 6. Buat akun login
+## 6. Membuat akun login
 
 ```bash
 cd backend
 python manage_users.py seed
 ```
 
-- Membuat semua akun (Editor, BoE, Manager, SPV, Sales) dengan **password baru acak**, ter-hash di tabel `app_users`.
-- Daftar username + password tersimpan di **`backend/akun_login.csv`** → kirim ke Osel secara pribadi,
-  lalu **hapus file tersebut dari server**.
-- Kelola akun berikutnya:
-  `python manage_users.py list | reset <username> | disable <username> | enable <username> | add ...`
+Perintah ini membuat semua akun pengguna dashboard (Editor, BoE, Manager, SPV, dan tim Sales) dengan password baru yang dibuat acak. Password disimpan dalam bentuk ter-hash di tabel `app_users`.
 
-## 7. Restart back end
+Daftar username dan password-nya tersimpan di file `backend/akun_login.csv`. Mohon file ini dikirimkan ke saya secara pribadi agar bisa saya bagikan ke masing-masing pengguna, lalu dihapus dari server.
 
-- cPanel / Passenger: tombol **Restart** di *Setup Python App* (atau `touch tmp/restart.txt`).
-- uvicorn: restart service.
+Untuk pengelolaan akun selanjutnya, tersedia perintah berikut:
+
+```bash
+python manage_users.py list                  # lihat semua akun
+python manage_users.py reset <username>      # password baru utk 1 akun
+python manage_users.py disable <username>    # nonaktifkan akun
+python manage_users.py enable <username>     # aktifkan kembali
+```
+
+## 7. Merestart back end
+
+Kalau memakai cPanel/Passenger, cukup tekan tombol Restart di menu Setup Python App (atau jalankan `touch tmp/restart.txt`). Kalau memakai uvicorn, restart service-nya seperti biasa.
 
 ## 8. Build ulang front end
 
@@ -123,38 +121,40 @@ npm install
 npm run build
 ```
 
-`frontend/.env` (berisi `VITE_API_URL=https://sandbox-apisales.tigapilarfamilia.com`) **tidak perlu diubah**.
-Document root web server tetap ke `frontend/dist`.
+File `frontend/.env` yang berisi `VITE_API_URL=https://sandbox-apisales.tigapilarfamilia.com` tidak perlu diubah, dan document root web server tetap mengarah ke `frontend/dist`.
 
-## 9. Verifikasi
+## 9. Pengecekan
 
-| Cek | Hasil yang benar |
-|---|---|
-| Buka `https://<api>/api/analytics/filters` di browser (tanpa login) | `{"detail":"Butuh login (token tidak ada)."}` — **API sudah terkunci** |
-| Buka dashboard → login dengan akun dari `akun_login.csv` | Masuk, angka tampil |
-| Login sebagai akun SP | Tidak ada menu Overview; Sales Performance hanya dirinya |
-| Log back end saat start | `[config] ... AUTH_SECRET: OK \| database: PostgreSQL (DATABASE_URL)` |
+Setelah semua langkah di atas selesai, ada beberapa hal yang bisa dicek:
 
-## 10. Setelah semua cocok
+1. Buka `https://<alamat-api>/api/analytics/filters` langsung di browser tanpa login. Hasilnya seharusnya ditolak dengan pesan `{"detail":"Butuh login (token tidak ada)."}`. Artinya API sudah terkunci.
+2. Buka dashboard dan login dengan salah satu akun dari `akun_login.csv`. Dashboard seharusnya terbuka dan angka-angkanya tampil.
+3. Login dengan akun tim Sales. Menu Overview seharusnya tidak muncul, dan di halaman Sales Performance hanya terlihat data orang tersebut.
+4. Di log back end saat dijalankan, akan muncul baris seperti `[config] ... AUTH_SECRET: OK | database: PostgreSQL (DATABASE_URL)`.
 
-1. Kabari Osel → project Supabase (sudah di-pause) akan dihapus permanen.
-2. Disarankan: backup harian database, mis. `pg_dump -Fc sales_dashboard > backup_$(date +%F).dump`.
+## 10. Setelah semuanya berjalan
 
----
+Mohon dikabari kalau semua pengecekan di atas sudah sesuai, supaya project Supabase lama (yang saat ini sudah dinonaktifkan) bisa saya hapus permanen.
 
-## Catatan: pembaruan data rutin
+Saya juga menyarankan backup database dijadwalkan rutin, misalnya harian:
 
-Data penjualan baru diolah dari file Excel oleh script `backend/build_analytics.py` lalu ditulis ke database.
-Saat ini script dijalankan dari laptop Osel. Setelah database ada di server TPF, perlu disepakati salah satu:
+```bash
+pg_dump -Fc sales_dashboard > backup_$(date +%F).dump
+```
 
-- **(a)** akses VPN dari laptop Osel ke PostgreSQL server TPF (alur kerja tidak berubah), atau
-- **(b)** script dijalankan di server TPF (file Excel + data mentah SQLite diletakkan di server).
+## Catatan soal pembaruan data rutin
+
+Saat ini data penjualan diolah dari file Excel menggunakan script `backend/build_analytics.py` yang saya jalankan dari laptop, lalu hasilnya ditulis ke database. Setelah database pindah ke server TPF, kita perlu menyepakati salah satu dari dua cara berikut:
+
+- Saya diberi akses VPN dari laptop ke PostgreSQL di server TPF, sehingga alur kerjanya tetap seperti sekarang.
+- Proses pengolahan data dijalankan langsung di server TPF, dengan file Excel dan data mentahnya diletakkan di server.
 
 ## Ringkasan perubahan keamanan
 
-- Semua endpoint `/api/*` menolak request tanpa token sah (401).
-- Login `POST /api/auth/login` → token JWT (HS256, berlaku 12 jam); 5x salah → akun dikunci 5 menit.
-- Password disimpan ter-hash PBKDF2-SHA256; tidak ada lagi username/password di kode front end.
-- Hak akses dicek di server: Setting/Mapping/Upload/Report hanya Editor; SPV & Sales tidak bisa membuka Overview;
-  channel K25 dipaksa untuk Manager/SPV/Sales; SPV hanya data timnya, Sales hanya dirinya (termasuk bila API dipanggil langsung).
-- CORS hanya domain di `ALLOWED_ORIGINS`.
+Sebagai rangkuman, berikut perubahan keamanan di versi ini:
+
+- Semua endpoint `/api/*` menolak permintaan yang tidak membawa token login yang sah.
+- Login dilakukan lewat `POST /api/auth/login` dan menghasilkan token JWT yang berlaku 12 jam. Kalau password salah lima kali berturut-turut, akun dikunci selama lima menit.
+- Password disimpan dalam bentuk ter-hash (PBKDF2-SHA256), dan tidak ada lagi username atau password di dalam kode front end.
+- Hak akses diperiksa di server. Menu Setting, Mapping, Upload, dan Report hanya untuk Editor. SPV dan tim Sales tidak bisa membuka Overview. Manager, SPV, dan tim Sales hanya melihat channel K25. SPV hanya bisa melihat data timnya dan tim Sales hanya data dirinya sendiri, termasuk bila API dipanggil secara langsung.
+- Akses API dari browser hanya diizinkan untuk domain yang tercantum di `ALLOWED_ORIGINS`.
