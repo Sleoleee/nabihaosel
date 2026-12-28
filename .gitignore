@@ -19,3 +19,6 @@ node_modules/
 
 # Daftar password akun hasil manage_users.py seed - JANGAN di-commit
 backend/akun_login.csv
+
+# File upload sementara (dihapus otomatis setelah diproses)
+backend/uploads/

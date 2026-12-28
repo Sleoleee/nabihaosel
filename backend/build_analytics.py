@@ -75,6 +75,70 @@ def fetch_clean(db, use_cache=False):
     return rows
 
 
+class DbRows:
+    """Data mentah dari tabel `transactions` di PostgreSQL, dibaca streaming (server-side cursor).
+    Bisa diiterasi berkali-kali (build_all & validate membaca lebih dari sekali) tanpa memuat
+    seluruh baris ke memori — hanya hasil agregasinya yang disimpan."""
+    COLS = ["document_number", "posting_date", "due_date", "customer_code", "customer_name",
+            "item_no", "item_description", "kategori", "warehouse_code", "quantity", "unit",
+            "harga_awal", "disc_per_row", "harga_jual", "row_total", "disc_for_document",
+            "new_row_total", "slp_name", "branch", "status_payment", "sub_item", "year"]
+
+    def __init__(self, dsn, min_year):
+        self.dsn, self.min_year = dsn, int(min_year)
+        self._n = None
+
+    def __len__(self):
+        if self._n is None:
+            import psycopg
+            with psycopg.connect(self.dsn) as c:
+                self._n = c.execute("SELECT COUNT(*) FROM transactions WHERE year >= %s", [self.min_year]).fetchone()[0]
+        return self._n
+
+    def __bool__(self):
+        return len(self) > 0
+
+    def __iter__(self):
+        import psycopg
+        from decimal import Decimal
+        from psycopg.rows import dict_row
+        cols = ", ".join(self.COLS)
+        with psycopg.connect(self.dsn) as conn:
+            with conn.cursor(name="tx_stream", row_factory=dict_row) as cur:
+                cur.itersize = 20000
+                cur.execute(f"SELECT {cols} FROM transactions WHERE year >= %s", [self.min_year])
+                for r in cur:
+                    for k in ("posting_date", "due_date"):
+                        if r[k] is not None:
+                            r[k] = r[k].isoformat()
+                    for k, v in r.items():
+                        if isinstance(v, Decimal):
+                            r[k] = float(v)
+                    if r["document_number"] is not None:
+                        r["document_number"] = str(r["document_number"])
+                    yield r
+
+
+def raw_source():
+    """'db' bila DATABASE_URL terisi (data mentah di server PostgreSQL), selain itu 'sqlite' (laptop)."""
+    if "--source" in sys.argv:
+        return sys.argv[sys.argv.index("--source") + 1]
+    return "db" if (os.getenv("DATABASE_URL") or "").strip() and (os.getenv("DB_TARGET") or "").lower() != "supabase" else "sqlite"
+
+
+def fetch_rows(db, use_cache=False):
+    if raw_source() == "db":
+        rows = DbRows(os.getenv("DATABASE_URL").strip().strip('"').strip("'"), config.MIN_YEAR)
+        n = len(rows)
+        if n == 0:
+            print("Tabel transactions di database masih kosong.\n"
+                  "Isi dulu: upload file lewat halaman Upload Data, atau (sekali saja) python load_history_to_db.py")
+            return []
+        print(f"Membaca {n:,} baris dari database (tabel transactions, tahun >= {config.MIN_YEAR}), streaming...")
+        return rows
+    return fetch_clean(db, use_cache=use_cache)
+
+
 # ============================ HELPERS ============================
 def _f(v):
     try: return float(v)
@@ -630,9 +694,9 @@ def main():
     db = get_client()
     use_cache = "--cache" in sys.argv
     fresh = "--fresh" in sys.argv
-    rows = fetch_clean(db, use_cache=use_cache)
+    rows = fetch_rows(db, use_cache=use_cache)
     if not rows:
-        print("Tidak ada data."); return
+        print("Tidak ada data."); sys.exit(1)
     sp_master = {r["slp_name"]: r for r in (_retry(lambda: db.table("sp_master").select(
         "slp_name,tipe,kode_sp,tim,aktif_q4,branch_utama").limit(100000).execute().data) or [])}
     if sp_master:

@@ -363,11 +363,26 @@ def preview_diff(db, master, unknown):
     return not unknown
 
 
+def _master_from_db(db):
+    """Master customer dari tabel customer_master (format sama dengan hasil load_master)."""
+    out, i, step = [], 0, 1000
+    while True:
+        d = _retry(lambda: db.table("customer_master").select(
+            "customer_code,customer_name,create_date,wilayah_raw,group_name,pymnt_group,is_active_master"
+        ).range(i, i + step - 1).execute().data) or []
+        out.extend(d)
+        if len(d) < step:
+            return [dict(r) for r in out]
+        i += step
+
+
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    if not args:
-        raise SystemExit("Pakai: python build_territory.py <database_customer_TPF.xlsx> [--cache] [--dry] [--preview]")
-    path = args[0]
+    from_db = "--from-db" in sys.argv
+    if not args and not from_db:
+        raise SystemExit("Pakai: python build_territory.py <database_customer_TPF.xlsx> [--cache] [--dry] [--preview]\n"
+                         "   atau: python build_territory.py --from-db   (pakai master customer yang sudah tersimpan di database)")
+    path = args[0] if args else None
     use_cache = "--cache" in sys.argv
     dry = "--dry" in sys.argv
     preview = "--preview" in sys.argv
@@ -376,8 +391,15 @@ def main():
     from utils.db import get_client
     db = get_client()
 
-    print(f"[1] Memuat master: {path}")
-    master = load_master(path)
+    if from_db:
+        print("[1] Memuat master customer dari database (tabel customer_master)...")
+        master = _master_from_db(db)
+        if not master:
+            print("   customer_master kosong -> lewati agregasi wilayah (upload master customer dulu).")
+            return
+    else:
+        print(f"[1] Memuat master: {path}")
+        master = load_master(path)
     print(f"    {len(master)} baris master.")
 
     print("[2/3] Normalisasi wilayah + klasifikasi Trade/Non-Trade...")

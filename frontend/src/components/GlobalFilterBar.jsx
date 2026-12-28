@@ -36,7 +36,7 @@ function MultiDropdown({ label, options, selected, onToggle }) {
 }
 
 // Page yang punya filter periode sendiri -> filter global disembunyikan (tidak berlaku di sana).
-const OWN_FILTER_PAGES = ['/sales']
+const OWN_FILTER_PAGES = ['/sales', '/upload']
 
 export default function GlobalFilterBar() {
   const g = useGlobalFilters()

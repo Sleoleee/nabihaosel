@@ -8,7 +8,8 @@ export function pageAllowed(user, path) {
   if (!user) return false
   if (isLocked(path)) return !!user.canEdit
   if (path === '/') return user.pages === 'all'           // Overview hanya utk pages:'all'
-  if (path.startsWith('/settings') || path === '/upload') return !!user.canEdit
+  if (path === '/upload') return !!user.canUpload          // Editor, BoE, Sales Manager
+  if (path.startsWith('/settings')) return !!user.canEdit
   return true
 }
 

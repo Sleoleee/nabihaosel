@@ -19,7 +19,7 @@ import os
 import secrets
 import string
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -57,7 +57,7 @@ def table():
 
 
 def upsert(row):
-    row = dict(row); row["updated_at"] = datetime.utcnow().isoformat() + "Z"
+    row = dict(row); row["updated_at"] = datetime.now(timezone.utc).isoformat()
     table().upsert(row, on_conflict="username").execute()
 
 

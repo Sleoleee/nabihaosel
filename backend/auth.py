@@ -30,11 +30,11 @@ from fastapi.responses import JSONResponse, Response
 from utils.db import get_client
 
 ROLES = {
-    "editor":  {"label": "Editor",        "pages": "all",         "channelLock": None,  "scope": "all",  "canEdit": True},
-    "boe":     {"label": "BoE",           "pages": "all",         "channelLock": None,  "scope": "all",  "canEdit": False},
-    "manager": {"label": "Sales Manager", "pages": "all",         "channelLock": "K25", "scope": "all",  "canEdit": False},
-    "spv":     {"label": "SPV",           "pages": "no-overview", "channelLock": "K25", "scope": "spv",  "canEdit": False},
-    "sp":      {"label": "Team Sales",    "pages": "no-overview", "channelLock": "K25", "scope": "self", "canEdit": False},
+    "editor":  {"label": "Editor",        "pages": "all",         "channelLock": None,  "scope": "all",  "canEdit": True, "canUpload": True},
+    "boe":     {"label": "BoE",           "pages": "all",         "channelLock": None,  "scope": "all",  "canEdit": False, "canUpload": True},
+    "manager": {"label": "Sales Manager", "pages": "all",         "channelLock": "K25", "scope": "all",  "canEdit": False, "canUpload": True},
+    "spv":     {"label": "SPV",           "pages": "no-overview", "channelLock": "K25", "scope": "spv",  "canEdit": False, "canUpload": False},
+    "sp":      {"label": "Team Sales",    "pages": "no-overview", "channelLock": "K25", "scope": "self", "canEdit": False, "canUpload": False},
 }
 TOKEN_HOURS = float(os.getenv("AUTH_TOKEN_HOURS") or 12)
 NONE_HOLDER = "__tidak_ada__"
@@ -99,7 +99,8 @@ def public_user(u):
     r = ROLES.get(u["role"], ROLES["sp"])
     return {"username": u["username"], "name": u.get("name") or u["username"], "role": u["role"], "roleLabel": r["label"],
             "spv": u.get("spv"), "self": u.get("self_name"), "pages": r["pages"], "channelLock": r["channelLock"],
-            "scope": r["scope"], "canEdit": r["canEdit"], "scopeNames": scope_names(u)}
+            "scope": r["scope"], "canEdit": r["canEdit"], "canUpload": r.get("canUpload", False),
+            "scopeNames": scope_names(u)}
 
 
 # ------------------------------------------------------- login throttling ----
@@ -209,6 +210,12 @@ async def guard(request: Request, call_next):
         return _deny(401, err)
     role = ROLES.get(u["role"], ROLES["sp"])
     request.state.user = u
+
+    # Upload data penjualan & riwayatnya: Editor, BoE, Sales Manager
+    if path.startswith("/api/data/"):
+        if not role.get("canUpload"):
+            return _deny(403, "Akses ditolak: upload data hanya untuk Editor, BoE, dan Sales Manager.")
+        return await call_next(request)
 
     if not role["canEdit"]:
         if request.method != "GET":

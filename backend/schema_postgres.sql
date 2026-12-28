@@ -734,3 +734,55 @@ CREATE TABLE IF NOT EXISTS public.app_users (
     aktif boolean DEFAULT true,
     updated_at timestamp with time zone DEFAULT now()
 );
+
+-- ===== Data mentah transaksi di server (Tahap 1: upload otomatis) =====
+ALTER TABLE public.transactions ADD COLUMN IF NOT EXISTS sub_item text;
+CREATE INDEX IF NOT EXISTS idx_transactions_posting_date ON public.transactions (posting_date);
+
+-- Antrean proses upload (riwayat + status). Satu baris = satu file yang di-upload.
+CREATE TABLE IF NOT EXISTS public.data_jobs (
+    id bigserial PRIMARY KEY,
+    kind text NOT NULL DEFAULT 'sales',
+    filename text,
+    uploaded_by text,
+    status text NOT NULL,            -- queued | parsing | held | applying | rebuilding | done | failed | cancelled
+    stage text,                      -- keterangan langkah yang sedang berjalan
+    range_from date,
+    range_to date,
+    n_rows integer,
+    n_skipped integer,
+    report jsonb,
+    log text,
+    confirmed_by text,
+    created_at timestamp with time zone DEFAULT now(),
+    updated_at timestamp with time zone DEFAULT now(),
+    finished_at timestamp with time zone
+);
+
+-- Tempat sementara isi file sebelum menggantikan data lama (dihapus setelah diterapkan/dibatalkan).
+CREATE TABLE IF NOT EXISTS public.transactions_staging (
+    job_id bigint NOT NULL,
+    document_number bigint,
+    posting_date date,
+    due_date date,
+    customer_code text,
+    customer_name text,
+    item_no text,
+    item_description text,
+    kategori text,
+    warehouse_code text,
+    quantity integer,
+    unit text,
+    harga_awal numeric,
+    disc_per_row numeric,
+    harga_jual numeric,
+    row_total numeric,
+    disc_for_document numeric,
+    new_row_total numeric,
+    slp_name text,
+    branch text,
+    status_payment text,
+    sub_item text,
+    year integer
+);
+CREATE INDEX IF NOT EXISTS idx_staging_job ON public.transactions_staging (job_id);

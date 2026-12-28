@@ -130,6 +130,20 @@ export const getUploadHistory = () => api.get('/api/upload/history').then(r => r
 export const getChannelStatus = () => api.get('/api/upload/channel-status').then(r => r.data)
 export const deleteData = (payload) => api.post('/api/upload/delete', payload).then(r => r.data)
 
+// Upload data penjualan (tarikan SAP) — diproses di belakang layar
+export const uploadSales = (file, onProgress) => {
+  const form = new FormData(); form.append('file', file)
+  return api.post('/api/data/sales/upload', form, {
+    headers: { 'Content-Type': 'multipart/form-data' }, timeout: 15 * 60 * 1000,
+    onUploadProgress: (e) => onProgress && e.total && onProgress(Math.round(e.loaded / e.total * 100)),
+  }).then(r => r.data)
+}
+export const getDataJobs = () => api.get('/api/data/jobs').then(r => r.data)
+export const getDataJob = (id) => api.get(`/api/data/jobs/${id}`).then(r => r.data)
+export const confirmDataJob = (id) => api.post(`/api/data/jobs/${id}/confirm`).then(r => r.data)
+export const cancelDataJob = (id) => api.post(`/api/data/jobs/${id}/cancel`).then(r => r.data)
+export const getDataStatus = () => api.get('/api/data/status').then(r => r.data)
+
 // Mapping atribusi SP (Kode C)
 export const getMapCustomerC = (p) => api.get('/api/mapping/customer-c', { params: p }).then(r => r.data)
 export const saveMapCustomerC = (payload) => api.post('/api/mapping/customer-c', payload).then(r => r.data)

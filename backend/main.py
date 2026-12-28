@@ -11,7 +11,7 @@ print(f"[config] .env: {_ENV} ({'ada' if os.path.exists(_ENV) else 'TIDAK ADA'})
       f"AUTH_SECRET: {'OK' if len(_sec) >= 32 else 'BELUM ADA / terlalu pendek'} | "
       f"database: {'PostgreSQL (DATABASE_URL)' if (os.getenv('DATABASE_URL') or '').strip() else 'Supabase'}", flush=True)
 
-from routers import upload, overview, customers, products, sales, discounts, analytics, settings, export, mapping
+from routers import upload, overview, customers, products, sales, discounts, analytics, settings, export, mapping, data
 
 app = FastAPI(title="Sales Analytics API")
 
@@ -42,6 +42,7 @@ app.include_router(analytics.router, prefix="/api/analytics")
 app.include_router(settings.router, prefix="/api/settings")
 app.include_router(export.router, prefix="/api/export")
 app.include_router(mapping.router, prefix="/api/mapping")
+app.include_router(data.router, prefix="/api/data")
 
 @app.get("/")
 def root():

@@ -80,7 +80,7 @@ export default function Topbar() {
         )}
       </div>
       )}
-      {user?.canEdit && (
+      {user?.canUpload && (
       <NavLink to="/upload" style={({ isActive }) => ({
         marginLeft: 10, padding: '6px 12px', borderRadius: 7, fontSize: 12.5, flexShrink: 0,
         whiteSpace: 'nowrap',
